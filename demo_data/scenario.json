@@ -1,0 +1,15 @@
+{
+  "source": "synthetic",
+  "seed": 34,
+  "duration_seconds": 1800,
+  "warmup_seconds": 1200,
+  "trade_count_sber": 9516,
+  "chapters": [
+    {"start_second": 1260, "end_second": 1272, "kind": "volume", "volume_multiplier": 15},
+    {"start_second": 1410, "end_second": 1425, "kind": "frequency", "trades_per_second": [32, 44]},
+    {"start_second": 1590, "end_second": 1608, "kind": "momentum", "raw_price_increment_per_second": 6}
+  ],
+  "generator": "app/replay/demo.py",
+  "disclosure": "Синтетические сделки, не биржевая история. Аналитические события вычисляет основной движок."
+}
+
