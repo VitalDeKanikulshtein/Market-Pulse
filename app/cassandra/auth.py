@@ -45,17 +45,31 @@ class TokenManager:
             elif self._access and not rejected and time.time() < self._due:
                 return self._access
             else:
-                raise CassandraError("Для LIVE заполните серверный .env: токен с refresh или отдельный логин")
+                raise CassandraError("Войдите в Cassandra через форму подключения")
             data = await request_json(self.client, "POST", self.settings.auth_url.rstrip("/") + path, json=body)
-            if isinstance(data, dict) and isinstance(data.get("data"), dict):
-                data = data["data"]
-            if not isinstance(data, dict) or not data.get("accessToken") or not data.get("refreshToken"):
-                raise CassandraError("Неизвестный формат ответа авторизации")
-            self._access, self._refresh = data["accessToken"], data["refreshToken"]
-            try:
-                lifetime = float(data.get("expireMinute", data.get("accessTokenLifetimeInMinutes", 30))) * 60
-            except (ValueError, TypeError):
-                lifetime = 1800
-            self._due = self._expiry(self._access, lifetime)
+            self._accept_tokens(data)
             return self._access
+
+    async def login(self, email: str, password: str) -> None:
+        if not email.strip() or not password:
+            raise CassandraError("Введите email и пароль")
+        async with self._lock:
+            data = await request_json(self.client, "POST", self.settings.auth_url.rstrip("/")
+                                      + "/api/Authentication/login",
+                                      json={"email": email.strip(), "password": password})
+            self._accept_tokens(data)
+
+    def _accept_tokens(self, data) -> None:
+        if isinstance(data, dict) and isinstance(data.get("data"), dict):
+            data = data["data"]
+        if not isinstance(data, dict) or not isinstance(data.get("accessToken"), str) or not isinstance(
+                data.get("refreshToken"), str) or not data["accessToken"] or not data["refreshToken"]:
+            raise CassandraError("Неизвестный формат ответа авторизации")
+        access, refresh = data["accessToken"], data["refreshToken"]
+        try:
+            lifetime = float(data.get("expireMinute", data.get("accessTokenLifetimeInMinutes", 30))) * 60
+        except (ValueError, TypeError):
+            lifetime = 1800
+        self._access, self._refresh = access, refresh
+        self._due = self._expiry(access, lifetime)
 

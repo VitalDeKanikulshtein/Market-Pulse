@@ -125,6 +125,24 @@ def register_pages(service):
 
         live_choices = {}
 
+        async def login_live():
+            login_button.disable()
+            live_choices.clear()
+            live_instrument.set_options({})
+            try:
+                await service.login(login_email.value, login_password.value)
+                live_message.set_text("Вход выполнен. Выберите инструмент.")
+                await search_live()
+            except Exception as error:
+                from app.cassandra.client import CassandraError
+                if isinstance(error, CassandraError):
+                    live_message.set_text("Неверный email или пароль" if error.status == 401 else str(error))
+                else:
+                    live_message.set_text("Не удалось войти в Cassandra. Повторите попытку.")
+            finally:
+                login_password.set_value("")
+                login_button.enable()
+
         async def search_live():
             live_message.set_text("Запрашиваем характеристики инструмента…")
             try:
@@ -149,7 +167,10 @@ def register_pages(service):
 
         with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
             ui.label("Подключение к Cassandra").classes("dialog-title")
-            ui.label("Токен или логин для подключения задаётся в .env.").classes("dialog-body")
+            login_email = ui.input("Email Cassandra").props("outlined autocomplete=username").classes("w-full")
+            login_password = ui.input("Пароль", password=True, password_toggle_button=True).props(
+                "outlined autocomplete=current-password").classes("w-full")
+            login_button = ui.button("Войти", on_click=login_live).classes("button-main")
             board_select = ui.select({0: "Акции MOEX", 1: "Фьючерсы FORTS", 2: "Валюта MOEX"},
                                      value=0, label="Площадка").props("outlined").classes("w-full")
             query_input = ui.input("Тикер / название", value="SBER").props("outlined").classes("w-full")

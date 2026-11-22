@@ -75,3 +75,31 @@ async def test_network_failure_is_bounded(monkeypatch):
             await request_json(client, "GET", "https://test/Security/0")
         assert "secret" not in str(result.value)
 
+
+async def test_browser_login_uses_documented_endpoint_and_keeps_only_tokens():
+    def handler(request):
+        assert request.url.path == "/api/Authentication/login"
+        assert json.loads(request.content) == {"email": "judge@example.com", "password": "test-password"}
+        return httpx.Response(200, json={"data": {"accessToken": jwt(time.time() + 1800),
+                                                  "refreshToken": "new-refresh"}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        auth = TokenManager(Settings(_env_file=None), client)
+        await auth.login(" judge@example.com ", "test-password")
+        assert auth._refresh == "new-refresh"
+        assert await auth.token() == auth._access
+        assert "test-password" not in repr(vars(auth))
+
+
+async def test_failed_browser_login_preserves_previous_token_pair():
+    def handler(_):
+        return httpx.Response(401, json={"message": "private upstream response"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        auth = TokenManager(Settings(_env_file=None, access_token=SecretStr(jwt(time.time() + 1800)),
+                                     refresh_token=SecretStr("previous-refresh")), client)
+        before = auth._access
+        with pytest.raises(CassandraError) as result:
+            await auth.login("judge@example.com", "wrong-password")
+        assert result.value.status == 401
+        assert "private" not in str(result.value)
+        assert auth._access == before and auth._refresh == "previous-refresh"
+

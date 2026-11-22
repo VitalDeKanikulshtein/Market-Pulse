@@ -61,6 +61,13 @@ class PulseService:
     async def startup(self):
         await self.demo(self.instrument.security_id)
 
+    async def login(self, email: str, password: str):
+        candidate = TokenManager(self.settings, self._http)
+        await candidate.login(email, password)
+        # Commit only validated credentials. Existing connections keep their manager until source switch.
+        self.auth = candidate
+        self.market = MarketClient(self.settings.api_url, candidate, self._http)
+
     async def _stop(self):
         self.playing = False
         if self._task:

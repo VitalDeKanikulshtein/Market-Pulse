@@ -75,8 +75,10 @@ async def main():
         await expect(page.locator(".detectors")).to_contain_text("Прогрев", timeout=10000)
 
         await page.get_by_role("button", name="LIVE", exact=True).click()
-        await page.get_by_role("button", name="Найти в Cassandra", exact=True).click()
-        await expect(page.get_by_text("Для LIVE заполните серверный .env", exact=False)).to_be_visible()
+        await expect(page.get_by_label("Email Cassandra", exact=True)).to_be_visible()
+        await expect(page.get_by_label("Пароль", exact=True)).to_be_visible()
+        await page.get_by_role("button", name="Войти", exact=True).click()
+        await expect(page.get_by_text("Введите email и пароль", exact=True)).to_be_visible()
         await page.get_by_role("button", name="Отмена", exact=True).click()
 
         await page.get_by_role("button", name="История", exact=True).click()
