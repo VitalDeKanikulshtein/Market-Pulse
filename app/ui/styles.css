@@ -6,7 +6,8 @@ body { background:var(--bg); color:var(--text); font-family:'Segoe UI',Arial,san
 .rail .q-btn { width:44px; height:44px; border-radius:12px; color:#8c9aae; }
 .rail .active { background:#273324; color:var(--lime); }
 .topbar { margin-left:76px; width:calc(100% - 76px); height:76px; padding:0 32px; border-bottom:1px solid var(--edge); justify-content:space-between; align-items:center; flex-wrap:nowrap; }
-.mode-switch { gap:4px; flex-wrap:nowrap; align-items:center; }
+.brand-group { gap:12px; flex-wrap:nowrap; }
+.brand-demo { min-width:52px!important; }
 .mode-option { min-width:62px; min-height:34px; border-radius:7px; font-size:13px; color:#9cabbf!important; }
 .mode-option[aria-pressed="true"] { box-shadow:inset 0 -2px #b6ef66; }
 .mode-live { background:#b6ef66!important; }

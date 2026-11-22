@@ -133,12 +133,16 @@ def register_pages(service):
 
         async def open_live():
             if not service.auth.has_credentials:
-                login_state["open_live_after"] = True
-                login_message.set_text("")
-                login_dialog.open()
+                authorization_dialog.open()
                 return
             live_dialog.open()
             await search_live()
+
+        def login_for_live():
+            authorization_dialog.close()
+            login_state["open_live_after"] = True
+            login_message.set_text("")
+            login_dialog.open()
 
         async def open_demo():
             if service.mode != "DEMO":
@@ -200,6 +204,13 @@ def register_pages(service):
                 login_button = ui.button("Войти", on_click=login_live).classes("button-main")
         login_dialog.on("hide", lambda: login_password.set_value(""))
 
+        with ui.dialog() as authorization_dialog, ui.column().classes("dialog-card"):
+            ui.label("Для LIVE требуется авторизация").classes("dialog-title")
+            ui.label("Войдите в Cassandra, чтобы подключить рыночные данные.").classes("dialog-body")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Отмена", on_click=authorization_dialog.close).props("flat").classes("button-ghost")
+                ui.button("Перейти ко входу", on_click=login_for_live).classes("button-main")
+
         with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
             ui.label("Инструмент LIVE").classes("dialog-title")
             board_select = ui.select({0: "Акции MOEX", 1: "Фьючерсы FORTS", 2: "Валюта MOEX"},
@@ -221,15 +232,14 @@ def register_pages(service):
             ui.button(icon="info_outline", on_click=lambda: ui.notify(
                 "Market Pulse · Lite-Invest × СБЕР 21 · команда 34", timeout=8000)).props("flat round").tooltip("О проекте")
         with ui.row().classes("topbar"):
-            with ui.row().classes("items-center gap-5"):
+            with ui.row().classes("brand-group items-center"):
                 ui.html('<div class="wordmark">market<span>pulse</span></div>', sanitize=False)
+                demo_button = ui.button("DEMO", on_click=open_demo).props("flat no-caps").classes("mode-option brand-demo")
                 ui.label("/  CASSANDRA").classes("eyebrow hide-mobile")
             with ui.row().classes("items-center gap-3"):
                 connection = ui.label().classes("text-sm muted")
                 mode_tag = ui.label().classes("text-xs muted")
-                with ui.row().classes("mode-switch"):
-                    demo_button = ui.button("DEMO", on_click=open_demo).props("flat no-caps").classes("mode-option")
-                    live_button = ui.button("LIVE", on_click=open_live).props("unelevated no-caps").classes("mode-option mode-live")
+                live_button = ui.button("LIVE", on_click=open_live).props("unelevated no-caps").classes("mode-option mode-live")
                 account_button = ui.button("Войти", icon="login", on_click=open_login).props("flat no-caps").classes("button-ghost account-button")
                 ui.label("34").classes("tag hide-mobile")
 

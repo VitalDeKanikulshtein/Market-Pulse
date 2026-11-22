@@ -55,6 +55,7 @@ async def main():
         await page.wait_for_timeout(4000)
         await page.get_by_role("button", name="Закрыть", exact=True).click()
         await page.get_by_role("button", name="LIVE", exact=True).click()
+        await page.get_by_role("button", name="Перейти ко входу", exact=True).click()
         await page.locator(".q-dialog").get_by_role("button", name="Войти", exact=True).click()
         await page.wait_for_timeout(5000)
         await page.get_by_role("button", name="Отмена", exact=True).click()
