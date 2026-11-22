@@ -95,7 +95,7 @@ async def main():
         await page.locator(".replay button").nth(1).click()
         await expect(page.locator(".topbar")).to_contain_text("DEMO")
 
-        media = ROOT / "docs/media"
+        media = ROOT / "test-results/screenshots"
         media.mkdir(parents=True, exist_ok=True)
         if not os.getenv("MP_SKIP_SCREENSHOTS"):
             await page.screenshot(path=str(media / "dashboard.png"), full_page=True)

@@ -7,4 +7,8 @@ data/
 *.sqlite*
 *.log
 test-results/
+docs/media/
+docs/market-pulse.pptx
+docs/DEMO.md
+scripts/record_demo.py
 
