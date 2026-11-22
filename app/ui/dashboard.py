@@ -124,6 +124,26 @@ def register_pages(service):
             ui.button("Закрыть", on_click=history_dialog.close).props("flat").classes("button-ghost self-end")
 
         live_choices = {}
+        login_state = {"open_live_after": False}
+
+        def open_login():
+            login_state["open_live_after"] = False
+            login_message.set_text("")
+            login_dialog.open()
+
+        async def open_live():
+            if not service.auth.has_credentials:
+                login_state["open_live_after"] = True
+                login_message.set_text("")
+                login_dialog.open()
+                return
+            live_dialog.open()
+            await search_live()
+
+        async def open_demo():
+            if service.mode != "DEMO":
+                await service.demo(service.instrument.security_id if service.instrument.security_id
+                                   in INSTRUMENTS else "SBER@TQBR")
 
         async def login_live():
             login_button.disable()
@@ -131,14 +151,18 @@ def register_pages(service):
             live_instrument.set_options({})
             try:
                 await service.login(login_email.value, login_password.value)
-                live_message.set_text("Вход выполнен. Выберите инструмент.")
-                await search_live()
+                account_button.set_text("Аккаунт")
+                account_button.props("icon=account_circle")
+                login_dialog.close()
+                if login_state["open_live_after"]:
+                    live_dialog.open()
+                    await search_live()
             except Exception as error:
                 from app.cassandra.client import CassandraError
                 if isinstance(error, CassandraError):
-                    live_message.set_text("Неверный email или пароль" if error.status == 401 else str(error))
+                    login_message.set_text("Неверный email или пароль" if error.status == 401 else str(error))
                 else:
-                    live_message.set_text("Не удалось войти в Cassandra. Повторите попытку.")
+                    login_message.set_text("Не удалось войти в Cassandra. Повторите попытку.")
             finally:
                 login_password.set_value("")
                 login_button.enable()
@@ -165,12 +189,19 @@ def register_pages(service):
             await service.live(instrument)
             live_dialog.close()
 
-        with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
-            ui.label("Подключение к Cassandra").classes("dialog-title")
+        with ui.dialog() as login_dialog, ui.column().classes("dialog-card"):
+            ui.label("Вход в Cassandra").classes("dialog-title")
             login_email = ui.input("Email Cassandra").props("outlined autocomplete=username").classes("w-full")
             login_password = ui.input("Пароль", password=True, password_toggle_button=True).props(
                 "outlined autocomplete=current-password").classes("w-full")
-            login_button = ui.button("Войти", on_click=login_live).classes("button-main")
+            login_message = ui.label().classes("dialog-body")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Отмена", on_click=login_dialog.close).props("flat").classes("button-ghost")
+                login_button = ui.button("Войти", on_click=login_live).classes("button-main")
+        login_dialog.on("hide", lambda: login_password.set_value(""))
+
+        with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
+            ui.label("Инструмент LIVE").classes("dialog-title")
             board_select = ui.select({0: "Акции MOEX", 1: "Фьючерсы FORTS", 2: "Валюта MOEX"},
                                      value=0, label="Площадка").props("outlined").classes("w-full")
             query_input = ui.input("Тикер / название", value="SBER").props("outlined").classes("w-full")
@@ -193,10 +224,13 @@ def register_pages(service):
             with ui.row().classes("items-center gap-5"):
                 ui.html('<div class="wordmark">market<span>pulse</span></div>', sanitize=False)
                 ui.label("/  CASSANDRA").classes("eyebrow hide-mobile")
-            with ui.row().classes("items-center gap-4"):
+            with ui.row().classes("items-center gap-3"):
                 connection = ui.label().classes("text-sm muted")
-                mode_tag = ui.label("DEMO").classes("tag tag-lime")
-                ui.button("LIVE", on_click=live_dialog.open).props("flat dense").classes("text-xs")
+                mode_tag = ui.label().classes("text-xs muted")
+                with ui.row().classes("mode-switch"):
+                    demo_button = ui.button("DEMO", on_click=open_demo).props("flat no-caps").classes("mode-option")
+                    live_button = ui.button("LIVE", on_click=open_live).props("unelevated no-caps").classes("mode-option mode-live")
+                account_button = ui.button("Войти", icon="login", on_click=open_login).props("flat no-caps").classes("button-ghost account-button")
                 ui.label("34").classes("tag hide-mobile")
 
         with ui.column().classes("workspace"):
@@ -345,6 +379,9 @@ def register_pages(service):
             for label in detector_states:
                 label.set_text(ready_text)
             mode_tag.set_text(service.mode)
+            mode_tag.set_visibility(service.mode == "REPLAY")
+            demo_button.props(f"aria-pressed={'true' if service.mode == 'DEMO' else 'false'}")
+            live_button.props(f"aria-pressed={'true' if service.mode == 'LIVE' else 'false'}")
             connection.set_visibility(service.mode == "LIVE")
             connection.set_text({"connecting": "Подключение", "waiting": "Ожидание данных",
                                  "streaming": "Подключено", "reconnecting": "Переподключение",

@@ -20,6 +20,11 @@ class TokenManager:
         self._due = self._expiry(self._access, 1800)
         self._lock = asyncio.Lock()
 
+    @property
+    def has_credentials(self) -> bool:
+        return bool(self._access or (self.settings.email.get_secret_value()
+                                    and self.settings.password.get_secret_value()))
+
     @staticmethod
     def _expiry(token: str, lifetime: float) -> float:
         now = time.time()
