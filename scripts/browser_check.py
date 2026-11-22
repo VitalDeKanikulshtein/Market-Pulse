@@ -40,10 +40,10 @@ async def main():
         await expect(page.locator(".event").first).to_be_visible(timeout=15000)
         await page.get_by_role("button", name="Пауза", exact=True).click()
         await page.locator(".event").first.click()
-        await expect(page.get_by_text("Показатель 0–100 описывает", exact=False)).to_be_visible()
+        await expect(page.locator(".q-dialog .event-explanation")).to_be_visible()
         await expect(page.get_by_text("Robust Z", exact=True)).to_be_visible()
         await page.get_by_role("button", name="Закрыть", exact=True).click()
-        await expect(page.get_by_text("Показатель 0–100 описывает", exact=False)).to_be_hidden()
+        await expect(page.locator(".q-dialog .event-explanation")).to_be_hidden()
         await page.wait_for_timeout(300)
 
         # Click an actual scatter marker using ECharts' coordinate transform.
@@ -51,9 +51,9 @@ async def main():
                                  "return chart.convertToPixel({seriesId:s.id},s.data[0].value)})()")
         box = await page.locator(".chart").bounding_box()
         await page.mouse.click(box["x"] + pixel[0], box["y"] + pixel[1])
-        await expect(page.get_by_text("Показатель 0–100 описывает", exact=False)).to_be_visible()
+        await expect(page.locator(".q-dialog .event-explanation")).to_be_visible()
         await page.get_by_role("button", name="Закрыть", exact=True).click()
-        await expect(page.get_by_text("Показатель 0–100 описывает", exact=False)).to_be_hidden()
+        await expect(page.locator(".q-dialog .event-explanation")).to_be_hidden()
 
         await page.locator(".filter-row .q-select").first.click()
         await page.get_by_role("option", name="Ценовой импульс", exact=True).click()

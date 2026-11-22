@@ -34,10 +34,8 @@ def register_pages(service):
             detail_title = ui.label().classes("dialog-title")
             detail_subtitle = ui.label().classes("muted text-sm")
             detail_score = ui.label().classes("tag tag-lime")
-            detail_text = ui.label().classes("dialog-body")
+            detail_text = ui.label().classes("dialog-body event-explanation")
             detail_metrics = ui.column().classes("metrics-grid")
-            ui.label("Показатель 0–100 описывает необычность наблюдения. Это не вероятность "
-                     "роста цены и не торговая рекомендация.").classes("muted text-sm")
             ui.button("Закрыть", on_click=detail.close).props("flat").classes("button-ghost self-end")
 
         def open_event(event):
@@ -122,7 +120,6 @@ def register_pages(service):
 
         with ui.dialog() as history_dialog, ui.column().classes("dialog-card"):
             ui.label("Записанные сессии").classes("dialog-title")
-            ui.label("Сделки и события сохранены в SQLite. Воспроизведение использует тот же движок.").classes("dialog-body")
             history_list = ui.column().classes("w-full gap-4 max-h-96 overflow-auto")
             ui.button("Закрыть", on_click=history_dialog.close).props("flat").classes("button-ghost self-end")
 
@@ -152,8 +149,7 @@ def register_pages(service):
 
         with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
             ui.label("Подключение к Cassandra").classes("dialog-title")
-            ui.label("LIVE не проверен на реальном счёте. Токен или отдельный логин задаются "
-                     "в серверном .env; секреты в браузер не передаются.").classes("dialog-body")
+            ui.label("Токен или логин для подключения задаётся в .env.").classes("dialog-body")
             board_select = ui.select({0: "Акции MOEX", 1: "Фьючерсы FORTS", 2: "Валюта MOEX"},
                                      value=0, label="Площадка").props("outlined").classes("w-full")
             query_input = ui.input("Тикер / название", value="SBER").props("outlined").classes("w-full")
@@ -171,31 +167,26 @@ def register_pages(service):
             ui.button(icon="tune", on_click=settings_dialog.open).props("flat round").tooltip("Настройки")
             ui.space()
             ui.button(icon="info_outline", on_click=lambda: ui.notify(
-                "Market Pulse · Lite-Invest × СБЕР 21 · команда 34. "
-                "Медиана, MAD, перцентили. Статистическая аномалия не является прогнозом.", timeout=8000)).props("flat round").tooltip("О проекте")
+                "Market Pulse · Lite-Invest × СБЕР 21 · команда 34", timeout=8000)).props("flat round").tooltip("О проекте")
         with ui.row().classes("topbar"):
             with ui.row().classes("items-center gap-5"):
                 ui.html('<div class="wordmark">market<span>pulse</span></div>', sanitize=False)
                 ui.label("/  CASSANDRA").classes("eyebrow hide-mobile")
             with ui.row().classes("items-center gap-4"):
-                connection = ui.label("DEMO · автономно").classes("text-sm muted")
+                connection = ui.label().classes("text-sm muted")
                 mode_tag = ui.label("DEMO").classes("tag tag-lime")
+                ui.button("LIVE", on_click=live_dialog.open).props("flat dense").classes("text-xs")
                 ui.label("34").classes("tag hide-mobile")
 
         with ui.column().classes("workspace"):
             with ui.row().classes("page-heading"):
                 with ui.column().classes("gap-0"):
                     ui.label("РАДАР РЫНКА").classes("eyebrow mb-2")
-                    ui.label("Видеть сигнал в потоке").classes("text-[28px] font-semibold tracking-tight").mark("page-title")
-                    ui.label("Необычная активность. Измеримые причины. Полный контекст.").classes("subheading hide-mobile")
+                    ui.label("Рыночная активность").classes("text-[28px] font-semibold tracking-tight").mark("page-title")
+                    ui.label("Объём, частота сделок и ценовые импульсы").classes("subheading hide-mobile")
                 with ui.row().classes("gap-3 items-center"):
                     ui.button("История", icon="history", on_click=history).props("flat").classes("button-ghost hide-mobile")
                     ui.button("Настройки", icon="tune", on_click=settings_dialog.open).props("flat").classes("button-ghost")
-            with ui.row().classes("source-strip"):
-                source_icon = ui.icon("science", size="19px")
-                source_label = ui.label("DEMO · синтетические данные. Сценарий воспроизводим, реальные торги не используются.").classes("grow")
-                ui.button("LIVE", on_click=live_dialog.open).props("flat dense").classes("text-xs")
-
             with ui.row().classes("stats"):
                 stat_values, stat_details = [], []
                 for title, icon, subtitle in [("Последняя цена", "show_chart", "Цена за одну бумагу"),
@@ -284,8 +275,7 @@ def register_pages(service):
                         ui.label(description).classes("detector-description")
                         ui.label("Медиана / MAD / P97,5").classes("eyebrow").style("font-size:11px")
             with ui.row().classes("footer"):
-                footer_state = ui.label("Данные нормализованы · вычисления на Python · SQLite")
-                ui.label("Статистическая аномалия ≠ прогноз · только наблюдение").classes("hide-mobile")
+                footer_state = ui.label()
 
         def visible_events():
             events = sorted(service.engine.events, key=lambda e: (e.ts_ms, e.id))
@@ -302,9 +292,7 @@ def register_pages(service):
                 if not rows:
                     with ui.column().classes("empty"):
                         ui.icon("radar", size="38px").style("color:#56644b")
-                        ui.label("Радар наблюдает за рынком").classes("text-base text-slate-300")
-                        ui.label("Запустите демо: события объёма, частоты и цены появятся по сценарию. "
-                                 "При активных фильтрах подходящих событий может не быть.").classes("text-sm leading-relaxed")
+                        ui.label("Нет событий").classes("text-base text-slate-300")
                 for event in rows[:60]:
                     with ui.column().classes("event" + (" active" if selection["id"] == event.id else "")).on(
                             "click", lambda _, ev=event: open_event(ev)):
@@ -336,11 +324,10 @@ def register_pages(service):
             for label in detector_states:
                 label.set_text(ready_text)
             mode_tag.set_text(service.mode)
-            connection.set_text(("Cassandra · " + service.state) if service.mode == "LIVE" else "Автономно · без токена")
-            source_label.set_text("DEMO · синтетические данные. Сценарий воспроизводим, реальные торги не используются."
-                                  if service.synthetic else ("LIVE · " + service.message if service.mode == "LIVE"
-                                                             else "REPLAY · запись полученных данных Cassandra"))
-            source_icon.props("name=science" if service.synthetic else "name=sensors")
+            connection.set_visibility(service.mode == "LIVE")
+            connection.set_text({"connecting": "Подключение", "waiting": "Ожидание данных",
+                                 "streaming": "Подключено", "reconnecting": "Переподключение",
+                                 "stale": "Нет данных", "error": "Ошибка подключения"}.get(service.state, ""))
             ticker.set_text(service.instrument.security_id.split("@")[0])
             instrument_name.set_text(service.instrument.name)
             replay_clock.set_text(f"{clock(service.current_ms)} МСК")
@@ -354,7 +341,8 @@ def register_pages(service):
             if service.timestamps and service.timestamps[-1] > service.timestamps[0]:
                 progress.set_value(min(100, (service.current_ms - service.timestamps[0]) /
                                        (service.timestamps[-1] - service.timestamps[0]) * 100))
-            footer_state.set_text(f"{service.message} · повреждено: {service.invalid_messages} · опоздало: {service.engine.late_trades}")
+            footer_state.set_visibility(service.mode == "LIVE" and service.state in ("error", "stale", "reconnecting"))
+            footer_state.set_text(service.message if service.mode == "LIVE" else "")
             rows = visible_events()
             options = chart_options(service.engine.bars, list(reversed(rows)))
             if seen["engine"] is not service.engine:

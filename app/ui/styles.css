@@ -19,8 +19,6 @@ h1 { font-size:28px; line-height:1.25; font-weight:650; margin:0; letter-spacing
 .button-main { background:var(--lime)!important; color:#17210f!important; font-weight:700!important; border-radius:8px!important; box-shadow:none!important; text-transform:none!important; }
 .button-main .q-btn__content { color:#17210f!important; }
 .button-ghost { border:1px solid #344153!important; border-radius:8px!important; color:#d3dce8!important; text-transform:none!important; }
-.source-strip { width:100%; padding:10px 16px; border:1px solid #34432a; border-radius:8px; background:#151f16; flex-wrap:nowrap; font-size:14px; gap:12px; }
-.source-strip .q-icon { color:var(--lime); }
 .stats { width:100%; display:grid!important; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; }
 .stat { background:var(--panel); border:1px solid var(--edge); border-radius:11px; padding:18px 21px; gap:7px; min-height:134px; box-shadow:none; }
 .stat-head { width:100%; color:var(--muted); font-size:14px; justify-content:space-between; }
