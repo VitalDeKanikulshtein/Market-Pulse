@@ -28,7 +28,7 @@ def register_pages(service):
         ui.colors(primary="#b6ef66", secondary="#6ca8ff", positive="#b6ef66", dark="#121923")
         filters = {"kind": "all", "score": 0, "minutes": 0, "instrument": "all"}
         selection = {"id": None}
-        seen = {"version": -1, "feed": None, "engine": None}
+        seen = {"version": -1, "feed": None, "engine": None, "account": None}
 
         with ui.dialog() as detail, ui.column().classes("dialog-card"):
             detail_title = ui.label().classes("dialog-title")
@@ -131,6 +131,16 @@ def register_pages(service):
             login_message.set_text("")
             login_dialog.open()
 
+        def open_account():
+            if service.auth.has_session:
+                account_dialog.open()
+            else:
+                open_login()
+
+        def change_account():
+            account_dialog.close()
+            open_login()
+
         async def open_live():
             if not service.auth.has_credentials:
                 authorization_dialog.open()
@@ -155,8 +165,7 @@ def register_pages(service):
             live_instrument.set_options({})
             try:
                 await service.login(login_email.value, login_password.value)
-                account_button.set_text("Аккаунт")
-                account_button.props("icon=account_circle")
+                refresh(force=True)
                 login_dialog.close()
                 if login_state["open_live_after"]:
                     live_dialog.open()
@@ -204,6 +213,13 @@ def register_pages(service):
                 login_button = ui.button("Войти", on_click=login_live).classes("button-main")
         login_dialog.on("hide", lambda: login_password.set_value(""))
 
+        with ui.dialog() as account_dialog, ui.column().classes("dialog-card"):
+            ui.label("Аккаунт Cassandra").classes("dialog-title")
+            ui.label("Вход выполнен").classes("dialog-body")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Сменить аккаунт", on_click=change_account).props("flat").classes("button-ghost")
+                ui.button("Закрыть", on_click=account_dialog.close).classes("button-main")
+
         with ui.dialog() as authorization_dialog, ui.column().classes("dialog-card"):
             ui.label("Для LIVE требуется авторизация").classes("dialog-title")
             ui.label("Войдите в Cassandra, чтобы подключить рыночные данные.").classes("dialog-body")
@@ -240,7 +256,7 @@ def register_pages(service):
                 connection = ui.label().classes("text-sm muted")
                 mode_tag = ui.label().classes("text-xs muted")
                 live_button = ui.button("LIVE", on_click=open_live).props("unelevated no-caps").classes("mode-option mode-live")
-                account_button = ui.button("Войти", icon="login", on_click=open_login).props("flat no-caps").classes("button-ghost account-button")
+                account_button = ui.button("Войти", icon="login", on_click=open_account).props("flat no-caps").classes("button-ghost account-button")
                 ui.label("34").classes("tag hide-mobile")
 
         with ui.column().classes("workspace"):
@@ -371,6 +387,15 @@ def register_pages(service):
             seen["feed"] = tuple(e.id for e in rows)
 
         def refresh(force=False):
+            # The page is recreated on reload; the token manager outlives it.
+            # Sync auth before the market-version shortcut, including when the market is idle.
+            signed_in = service.auth.has_session
+            if seen["account"] != signed_in:
+                if seen["account"] and not signed_in:
+                    account_dialog.close()
+                seen["account"] = signed_in
+                account_button.set_text("Аккаунт" if signed_in else "Войти")
+                account_button.props("icon=account_circle" if signed_in else "icon=login")
             if not force and seen["version"] == service.version:
                 return
             seen["version"] = service.version

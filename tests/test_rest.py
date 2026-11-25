@@ -84,7 +84,9 @@ async def test_browser_login_uses_documented_endpoint_and_keeps_only_tokens():
                                                   "refreshToken": "new-refresh"}})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         auth = TokenManager(Settings(_env_file=None), client)
+        assert not auth.has_session
         await auth.login(" judge@example.com ", "test-password")
+        assert auth.has_session
         assert auth._refresh == "new-refresh"
         assert await auth.token() == auth._access
         assert "test-password" not in repr(vars(auth))
@@ -102,4 +104,38 @@ async def test_failed_browser_login_preserves_previous_token_pair():
         assert result.value.status == 401
         assert "private" not in str(result.value)
         assert auth._access == before and auth._refresh == "previous-refresh"
+
+
+async def test_refresh_rejection_clears_account_session():
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda _: httpx.Response(401, json={}))) as client:
+        auth = TokenManager(Settings(_env_file=None, access_token=SecretStr(jwt(time.time() - 1)),
+                                     refresh_token=SecretStr("expired-refresh")), client)
+        assert auth.has_session
+        with pytest.raises(CassandraError):
+            await auth.token()
+        assert not auth.has_session and not auth.has_credentials
+
+
+async def test_rejected_access_without_refresh_clears_account_session():
+    async with httpx.AsyncClient() as client:
+        access = jwt(time.time() + 1800)
+        auth = TokenManager(Settings(_env_file=None, access_token=SecretStr(access)), client)
+        with pytest.raises(CassandraError) as result:
+            await auth.token(rejected=access)
+        assert result.value.status == 401 and not auth.has_session
+
+
+async def test_temporary_refresh_failure_keeps_account_session(monkeypatch):
+    async def sleep(_):
+        pass
+    monkeypatch.setattr("app.cassandra.client.asyncio.sleep", sleep)
+    def handler(_):
+        raise httpx.ConnectError("offline")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        auth = TokenManager(Settings(_env_file=None, access_token=SecretStr(jwt(time.time() - 1)),
+                                     refresh_token=SecretStr("valid-refresh")), client)
+        with pytest.raises(CassandraError):
+            await auth.token()
+        assert auth.has_session and auth._refresh == "valid-refresh"
 

@@ -25,6 +25,15 @@ class TokenManager:
         return bool(self._access or (self.settings.email.get_secret_value()
                                     and self.settings.password.get_secret_value()))
 
+    @property
+    def has_session(self) -> bool:
+        """Server-side session presence, independent of a browser page's lifetime."""
+        return bool(self._access)
+
+    def _clear_session(self) -> None:
+        self._access = self._refresh = ""
+        self._due = 0
+
     @staticmethod
     def _expiry(token: str, lifetime: float) -> float:
         now = time.time()
@@ -50,8 +59,16 @@ class TokenManager:
             elif self._access and not rejected and time.time() < self._due:
                 return self._access
             else:
+                if rejected and rejected == self._access:
+                    self._clear_session()
+                    raise CassandraError("Сессия Cassandra истекла. Войдите повторно", 401)
                 raise CassandraError("Войдите в Cassandra через форму подключения")
-            data = await request_json(self.client, "POST", self.settings.auth_url.rstrip("/") + path, json=body)
+            try:
+                data = await request_json(self.client, "POST", self.settings.auth_url.rstrip("/") + path, json=body)
+            except CassandraError as error:
+                if error.status in (400, 401, 403):
+                    self._clear_session()
+                raise
             self._accept_tokens(data)
             return self._access
 
