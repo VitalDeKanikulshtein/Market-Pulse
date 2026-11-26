@@ -377,8 +377,8 @@ def register_pages(service):
             progress = ui.slider(min=0, max=100, value=0, step=0.1).on("change", seek).classes("timeline").mark("replay-slider")
             progress.props('aria-label="Позиция воспроизведения"').tooltip("Позиция в записи. Перетащите бегунок для перемотки: графики и события пересчитаются до выбранного момента.")
             with ui.button(icon="help_outline").props('flat round dense aria-label="Как пользоваться демо"').classes("button-ghost"):
-                with ui.menu():
-                    with ui.column().classes("p-4 gap-2").style("max-width:350px"):
+                with ui.tooltip().props('anchor="bottom middle" self="top middle"').classes("text-sm"):
+                    with ui.column().classes("p-3 gap-2").style("max-width:350px"):
                         ui.label("Навигация по демо").classes("font-semibold")
                         ui.label("Объём, Частота и Импульс — переходы к эпизодам демосценария, а не переключатели детекторов.")
                         ui.label("Кнопка перематывает запись за 10 секунд до эпизода и запускает воспроизведение.")
