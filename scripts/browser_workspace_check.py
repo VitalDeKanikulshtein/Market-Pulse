@@ -35,6 +35,26 @@ async def check(url):
         points = await page.evaluate("getElement(document.querySelector('.chart').id.slice(1)).chart.getOption().series[0].data.length")
         print("Initial charts ready", flush=True)
 
+        assert await page.evaluate("document.documentElement.dataset.theme==='dark'")
+        await page.get_by_role('button',name='Настройки',exact=True).click()
+        await page.get_by_role('button',name='Светлая',exact=True).click()
+        await page.wait_for_function("document.documentElement.dataset.theme==='light'")
+        await page.get_by_role('button',name='Компактная',exact=True).click()
+        await page.wait_for_function("document.documentElement.dataset.density==='compact'")
+        await page.screenshot(path=str(WORK/'settings-light.png'))
+        await page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+        await expect(page.get_by_text('Настройки радара',exact=True)).to_be_hidden()
+        await page.screenshot(path=str(WORK/'light.png'))
+        await page.reload()
+        await page.wait_for_function('MarketWorkspace.ready===true',timeout=30000)
+        assert await page.evaluate("document.documentElement.dataset.theme==='light'&&document.documentElement.dataset.density==='compact'")
+        assert await page.evaluate("getElement(document.querySelector('.chart').id.slice(1)).chart.getOption().series[0].showSymbol===false")
+        await page.get_by_role('button',name='Настройки',exact=True).click()
+        await page.get_by_role('button',name='Тёмная',exact=True).click()
+        await page.get_by_role('button',name='Обычная',exact=True).click()
+        await page.get_by_role('button',name='Закрыть настройки',exact=True).click()
+        await expect(page.get_by_text('Настройки радара',exact=True)).to_be_hidden()
+
         widget = page.locator('.dock-panel[data-panel-type="chart"]').first
         before = await widget.bounding_box()
         canvas_before = await widget.locator("canvas").first.bounding_box()
@@ -197,18 +217,44 @@ async def check(url):
         await expect(page.locator(".topbar")).to_contain_text("REPLAY", timeout=15000)
         await expect(page.locator(".watch-row")).to_have_count(1)
         await page.get_by_role("button", name="Настройки", exact=True).click()
+        await page.get_by_role("button", name="Аналитика", exact=True).click()
         await page.get_by_text("30 секунд", exact=True).click()
         await page.get_by_role("option", name="60 секунд", exact=True).click()
         await page.get_by_role("button", name="Применить", exact=True).click()
         await expect(page.get_by_text("Настройки радара", exact=True)).to_be_hidden()
         await expect(page.locator(".statusbar")).to_contain_text("Окно 60 с")
+        before_sessions=await (await page.request.get(url+'/api/sessions')).json()
+        assert len(before_sessions)>1
+        await page.get_by_role('button',name='Настройки',exact=True).click()
+        await page.locator('.settings-nav').get_by_role('button',name='История',exact=True).click()
+        await page.get_by_role('button',name='Очистить архив',exact=True).click()
+        await expect(page.get_by_text('Очистить архив?',exact=True)).to_be_visible()
+        await page.get_by_role('button',name='Отмена',exact=True).click()
+        assert len(await (await page.request.get(url+'/api/sessions')).json())==len(before_sessions)
+        await page.get_by_role('button',name='Очистить архив',exact=True).click()
+        await page.get_by_role('button',name='Подтвердить удаление',exact=True).click()
+        await expect(page.get_by_text('Настройки радара',exact=True)).to_be_hidden()
+        assert len(await (await page.request.get(url+'/api/sessions')).json())==1
+        await expect(page.locator('.topbar')).to_contain_text('REPLAY')
+        await page.get_by_role('button',name='Настройки',exact=True).click()
+        await page.get_by_role('button',name='Сбросить всю историю',exact=True).click()
+        await page.get_by_role('button',name='Подтвердить удаление',exact=True).click()
+        await expect(page.get_by_text('Настройки радара',exact=True)).to_be_hidden()
+        assert await (await page.request.get(url+'/api/sessions')).json()==[]
+        await expect(page.locator('.event')).to_have_count(0)
+        await page.get_by_role('button',name='История',exact=True).click()
+        await expect(page.get_by_text('История пуста',exact=True)).to_be_visible()
+        await page.get_by_role('button',name='Закрыть',exact=True).click()
+        await page.get_by_role('button',name='Запустить демо',exact=True).click()
+        await expect(page.get_by_role('button',name='Пауза',exact=True)).to_be_visible(timeout=20000)
+        await page.get_by_role('button',name='Пауза',exact=True).click()
         assert not errors, errors
         print(json.dumps({"ok": True, "offline": True, "initial_points": points,
                           "ten_chart_setup_seconds": ten_seconds, "console_errors": errors,
                           "checks": ["continuous-splitters-before-mouseup", "canvas-resize", "docking-preview", "whole-tile-selection", "bounds", "layout-lock", "close-add",
                                      "four-charts", "custom-preset", "ten-streams", "unified-feed", "event-detail", "marker-click", "filters",
                                      "reload-layout", "book-panel", "remove-add-symbol", "live-auth-guard", "mobile",
-                                     "history-replay", "analysis-settings"]}, indent=2))
+                                     "history-replay", "analysis-settings", "light-dark", "appearance-reload", "no-price-point-cloud", "cancel-delete", "clear-archive", "full-reset", "restart-after-reset"]}, indent=2))
         await browser.close()
 
 

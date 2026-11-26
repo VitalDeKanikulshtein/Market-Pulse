@@ -19,10 +19,11 @@ class TokenManager:
         self._refresh = settings.refresh_token.get_secret_value()
         self._due = self._expiry(self._access, 1800)
         self._lock = asyncio.Lock()
+        self._signed_out = False
 
     @property
     def has_credentials(self) -> bool:
-        return bool(self._access or (self.settings.email.get_secret_value()
+        return not self._signed_out and bool(self._access or (self.settings.email.get_secret_value()
                                     and self.settings.password.get_secret_value()))
 
     @property
@@ -33,6 +34,11 @@ class TokenManager:
     def _clear_session(self) -> None:
         self._access = self._refresh = ""
         self._due = 0
+
+    async def logout(self) -> None:
+        async with self._lock:
+            self._clear_session()
+            self._signed_out = True
 
     @staticmethod
     def _expiry(token: str, lifetime: float) -> float:
@@ -47,6 +53,8 @@ class TokenManager:
 
     async def token(self, rejected: str | None = None) -> str:
         async with self._lock:
+            if self._signed_out:
+                raise CassandraError("Войдите в Cassandra повторно", 401)
             if self._access and time.time() < self._due and (not rejected or rejected != self._access):
                 return self._access
             if self._refresh and self._access:
@@ -93,5 +101,6 @@ class TokenManager:
         except (ValueError, TypeError):
             lifetime = 1800
         self._access, self._refresh = access, refresh
+        self._signed_out = False
         self._due = self._expiry(access, lifetime)
 

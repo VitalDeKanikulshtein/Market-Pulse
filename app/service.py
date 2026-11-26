@@ -140,6 +140,37 @@ class PulseService:
         await self._stop()
         await self._http.aclose()
 
+    async def logout(self):
+        await self.clear_additional()
+        await self._stop()
+        await self.auth.logout()
+        self.market = MarketClient(self.settings.api_url, self.auth, self._http)
+        await self.demo("SBER@TQBR")
+
+    async def clear_archive(self) -> int:
+        async with self._workspace_lock:
+            async with self._lock:
+                active = tuple(w.session_id for w in self.tracked_services().values() if w.session_id)
+                return await asyncio.to_thread(self.db.clear_history, active)
+
+    async def reset_history(self):
+        # Wait for shielded stream writes before removing their archive rows.
+        await self.clear_additional()
+        await self._stop()
+        async with self._lock:
+            await asyncio.to_thread(self.db.clear_history)
+            self.instrument = INSTRUMENTS["SBER@TQBR"]
+            self.engine = AnalyticsEngine(self.instrument.security_id, self.config)
+            self.book = OrderBook(self.instrument.security_id)
+            self.book_detector = ImbalanceDetector(self.instrument.security_id, self.config.sensitivity)
+            self.dataset, self.timestamps, self.book_records = [], [], []
+            self.position = self.book_position = self.current_ms = 0
+            self.session_id = ""
+            self.change_pct = None
+            self.mode, self.synthetic, self.state = "DEMO", True, "paused"
+            self.message = "История очищена"
+            self.version += 1
+
     async def demo(self, security_id: str):
         if security_id not in INSTRUMENTS:
             raise ValueError("Инструмент отсутствует в DEMO")

@@ -149,15 +149,23 @@ async def check(port):
                 await expect(page.get_by_label("Пароль", exact=True)).to_be_hidden()
                 status = (await client.get(url + "/__test_status")).json()
                 assert status == {"login_calls": 1, "session": True, "mode": "LIVE"}, status
-                await page.get_by_role("button", name="Закрыть", exact=True).click()
-                await page.get_by_role("button", name="DEMO", exact=True).click()
-                await expect(page.locator('.replay')).to_be_visible(timeout=15000)
-                await expect(page.locator('.replay')).to_contain_text('Скорость')
+                await page.screenshot(path=str(WORK/'account-logout.png'))
+                await page.get_by_role('button',name='Выйти',exact=True).click()
+                await expect(header.get_by_role('button',name='Войти',exact=True)).to_be_visible(timeout=20000)
+                await expect(page.locator('.replay')).to_be_visible()
+                signed_out=(await client.get(url+'/__test_status')).json()
+                assert signed_out=={'login_calls':1,'session':False,'mode':'DEMO'},signed_out
+                await page.reload()
+                await page.wait_for_function('MarketWorkspace.ready===true',timeout=30000)
+                await expect(header.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+                await page.get_by_role('button',name='LIVE',exact=True).click()
+                await expect(page.get_by_text('Для LIVE требуется авторизация',exact=True)).to_be_visible()
+                await page.get_by_role('button',name='Отмена',exact=True).click()
                 assert not errors, errors
                 await browser.close()
                 print(json.dumps({"ok": True, "reloads": 2, "login_calls": 1,
                                   "account_restored": True, "live_mode_retained": True,
-                                  "backend": "mock", "single_unfinished_tick_visible": True, "live_hides_replay": True, "catalog": ["browse-without-typing", "search", "boards", "favorites", "multi-selection"], "production_connection_untouched": True}))
+                                  "backend": "mock", "single_unfinished_tick_visible": True, "live_hides_replay": True, "logout_survives_reload": True, "catalog": ["browse-without-typing", "search", "boards", "favorites", "multi-selection"], "production_connection_untouched": True}))
     finally:
         process.terminate()
         try:

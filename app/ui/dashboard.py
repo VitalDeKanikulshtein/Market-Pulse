@@ -10,6 +10,8 @@ from app.models import TITLES
 from app.replay.demo import CHAPTERS, INSTRUMENTS, START_MS
 from app.ui.workspace import PANEL_TYPES, TerminalWorkspace
 from app.ui.instrument_picker import InstrumentPicker
+from app.ui.appearance import Appearance
+from app.ui.settings_panel import SettingsPanel
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 
@@ -32,6 +34,8 @@ def register_pages(service):
                          '<script src="/workspace-assets/golden-layout/golden-layout.js"></script>')
         ui.add_head_html('<script>' + Path(__file__).with_name('workspace.js').read_text(encoding='utf8') + '</script>')
         ui.add_head_html('<script>' + Path(__file__).with_name('live_resize.js').read_text(encoding='utf8') + '</script>')
+        ui.add_css(Path(__file__).with_name("themes.css").read_text(encoding="utf8"))
+        appearance = Appearance()
         ui.colors(primary="#b6ef66", secondary="#6ca8ff", positive="#b6ef66", dark="#121923")
         seen = {"account": None}
 
@@ -77,24 +81,31 @@ def register_pages(service):
             except Exception:
                 ui.notify("Не удалось применить настройки", type="negative")
 
-        with ui.dialog() as settings_dialog, ui.column().classes("dialog-card"):
-            ui.label("Настройки радара").classes("dialog-title")
-            ui.label("Изменение параметров пересчитает запись с начала. В LIVE начнётся новый прогрев.").classes("dialog-body")
-            window_select = ui.select({10: "10 секунд", 30: "30 секунд", 60: "60 секунд"},
-                                      value=service.config.windows[0], label="Окно анализа").props("outlined").classes("w-full")
-            sensitivity_select = ui.select({"quiet": "Низкая · Z ≥ 7", "balanced": "Сбалансированная · Z ≥ 5,5",
-                                            "sensitive": "Высокая · Z ≥ 3,5"}, value=service.config.sensitivity,
-                                           label="Чувствительность").props("outlined").classes("w-full")
-            ui.label("База: минимум 20 непустых неперекрывающихся окон. Повторное событие одного типа — "
-                     "не чаще раза в 60 секунд.").classes("dialog-body")
-            with ui.row().classes("w-full justify-end"):
-                ui.button("Отмена", on_click=settings_dialog.close).props("flat").classes("button-ghost")
-                ui.button("Применить", on_click=apply_settings).classes("button-main")
+        async def change_appearance(theme, density):
+            await appearance.apply(theme, density, workspace)
+
+        async def clear_archive():
+            count = await service.clear_archive()
+            history_dialog.close()
+            ui.notify(f"Архив очищен · удалено сессий: {count}", type="positive")
+
+        async def reset_history():
+            await service.reset_history()
+            history_dialog.close()
+            await source_changed()
+            ui.notify("История очищена", type="positive")
+
+        settings_panel = SettingsPanel(service, apply_settings, appearance, change_appearance, clear_archive, reset_history)
+        settings_dialog = settings_panel.dialog
+        window_select = settings_panel.window_select
+        sensitivity_select = settings_panel.sensitivity_select
 
         async def history():
             history_list.clear()
             rows = await asyncio.to_thread(service.db.sessions)
             with history_list:
+                if not rows:
+                    ui.label("История пуста").classes("muted")
                 for row in rows:
                     with ui.row().classes("w-full items-center justify-between border-b border-slate-700 pb-3"):
                         with ui.column().classes("gap-1"):
@@ -129,6 +140,15 @@ def register_pages(service):
                 account_dialog.open()
             else:
                 open_login()
+
+        async def logout():
+            logout_button.disable()
+            try:
+                await service.logout()
+                account_dialog.close()
+                await source_changed()
+            finally:
+                logout_button.enable()
 
         def change_account():
             account_dialog.close()
@@ -205,6 +225,7 @@ def register_pages(service):
             ui.label("Аккаунт Cassandra").classes("dialog-title")
             ui.label("Вход выполнен").classes("dialog-body")
             with ui.row().classes("w-full justify-end"):
+                logout_button = ui.button("Выйти", icon="logout", on_click=logout).props("flat").classes("button-ghost")
                 ui.button("Сменить аккаунт", on_click=change_account).props("flat").classes("button-ghost")
                 ui.button("Закрыть", on_click=account_dialog.close).classes("button-main")
 
@@ -341,8 +362,13 @@ def register_pages(service):
                 ui.button("История", icon="history", on_click=history).props("flat dense no-caps").classes("button-ghost")
                 ui.button("Настройки", icon="tune", on_click=settings_dialog.open).props("flat dense no-caps").classes("button-ghost")
 
+        async def play():
+            if service.mode == "DEMO" and not service.dataset:
+                await reset_demo()
+            service.toggle_play()
+
         with ui.row().classes("replay") as replay_panel:
-            play_button = ui.button("Запустить демо", icon="play_arrow", on_click=service.toggle_play).props("dense no-caps").classes("button-main")
+            play_button = ui.button("Запустить демо", icon="play_arrow", on_click=play).props("dense no-caps").classes("button-main")
             ui.button(icon="replay", on_click=reset_demo).props("flat round dense").tooltip("Сбросить демо")
             replay_clock = ui.label().classes("replay-time")
             ui.label("Скорость").classes("control-caption")
@@ -390,13 +416,15 @@ def register_pages(service):
                 play_button.set_text("Запустить демо")
             play_button.props("icon=pause" if service.playing else "icon=play_arrow")
             play_button.set_enabled(service.mode != "LIVE" and service.state != "finished")
-            progress.set_enabled(service.mode != "LIVE")
+            progress.set_enabled(service.mode != "LIVE" and bool(service.timestamps))
             speed_select.set_enabled(service.mode != "LIVE")
-            chapters.set_visibility(service.mode == "DEMO")
+            chapters.set_visibility(service.mode == "DEMO" and bool(service.timestamps))
             replay_clock.set_text(f"{clock(service.current_ms)} МСК")
             if service.timestamps and service.timestamps[-1] > service.timestamps[0]:
                 progress.set_value(min(100, (service.current_ms - service.timestamps[0]) /
                                        (service.timestamps[-1] - service.timestamps[0]) * 100))
+            else:
+                progress.set_value(0)
             instruments_count.set_text(f"{len(service.tracked_services())} инструментов · {sum(len(w.engine.events) for w in service.tracked_services().values())} событий")
             footer_state.set_text(service.message if service.mode == "LIVE" and service.state in ("error", "stale", "reconnecting")
                                   else f"Окно {service.config.windows[0]} с · " + {"quiet": "Низкая", "balanced": "Средняя", "sensitive": "Высокая"}[service.config.sensitivity] + " чувствительность")
@@ -404,6 +432,8 @@ def register_pages(service):
 
         async def initialize():
             try:
+                await appearance.restore(workspace)
+                settings_panel.sync()
                 await workspace.start()
                 lock_button.props("icon=lock" if workspace.locked else "icon=lock_open")
                 lock_button.set_text("Закреплено" if workspace.locked else "Закрепить")

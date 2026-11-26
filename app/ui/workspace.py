@@ -6,7 +6,7 @@ from nicegui import ui
 
 from app.models import TITLES
 from app.replay.demo import INSTRUMENTS
-from app.ui.charts import COLORS, chart_options
+from app.ui.charts import chart_options, event_colors, style_options
 
 PANEL_TYPES = {"chart": "График", "feed": "Лента аномалий", "activity": "Детекторы", "book": "Стакан"}
 DEFAULT_SYMBOLS = ["SBER@TQBR", "GAZP@TQBR", "LKOH@TQBR", "GMKN@TQBR", "ROSN@TQBR",
@@ -29,6 +29,7 @@ class TerminalWorkspace:
         self.busy = False
         self.custom_presets = {}
         self.locked = False
+        self.theme = "dark"
         with ui.row().classes("terminal-body"):
             with ui.column().classes("watchlist"):
                 with ui.row().classes("watch-head"):
@@ -49,6 +50,20 @@ class TerminalWorkspace:
                 self.empty = ui.label("Добавьте окно через меню «Окно»").classes("workspace-empty")
                 self.empty.set_visibility(False)
         ui.on("dock_closed", lambda e: self.close_panel(e.args["id"]))
+
+    async def set_theme(self, theme):
+        self.theme = theme
+        if not self.started:
+            return
+        for widget in self.widgets.values():
+            if "chart" in widget:
+                widget["chart"].run_chart_method("setOption", style_options(theme))
+            if "feed" in widget:
+                widget["feed"].clear()
+                widget["event_cards"] = {}
+                widget.pop("empty", None)
+        self.feed_signature = None
+        await self.refresh(force=True)
 
     def workers(self):
         return self.service.tracked_services()
@@ -145,7 +160,7 @@ class TerminalWorkspace:
                             found = next((e for e in worker.engine.events if e.id == data["event_id"]), None) if worker else None
                             if found:
                                 await self.open_event(found)
-                    widget["chart"] = ui.echart(chart_options([], []), on_point_click=click).classes("chart")
+                    widget["chart"] = ui.echart(chart_options([], [], self.theme), on_point_click=click).classes("chart")
                 elif kind == "feed":
                     async def update(key, value):
                         self.filters[key] = value
@@ -314,7 +329,7 @@ class TerminalWorkspace:
                             ui.label(event.security_id.split("@")[0]).classes("event-symbol")
                             ui.label(self.clock(event.ts_ms)).classes("event-time")
                             ui.space()
-                            ui.label(fmt(event.score)).classes("event-score").style(f"color:{COLORS[event.kind]}")
+                            ui.label(fmt(event.score)).classes("event-score").style(f"color:{event_colors(self.theme)[event.kind]}")
                         ui.label(TITLES[event.kind]).classes("event-title")
                         ui.label(event.explanation).classes("event-copy")
                     cards[event.id] = card
@@ -390,7 +405,7 @@ class TerminalWorkspace:
                 widget["activity"].set_text(f"{fmt(snapshot['volume'])} лот. · {fmt(snapshot['frequency'], 1)} сделок/с")
                 widget["status"].set_text({"streaming": "LIVE", "reconnecting": "Переподключение", "stale": "Нет данных",
                     "error": "Ошибка", "connecting": "Подключение", "waiting": "Ожидание"}.get(worker.state, worker.mode))
-                options = chart_options(worker.engine.chart_bars(), list(reversed(self.events(worker.instrument.security_id))))
+                options = chart_options(worker.engine.chart_bars(), list(reversed(self.events(worker.instrument.security_id))), self.theme)
                 if widget["engine"] is not worker.engine:
                     widget["engine"] = worker.engine
                     widget["chart"].run_chart_method("dispatchAction", {"type": "dataZoom", "start": 0, "end": 100})
@@ -403,7 +418,7 @@ class TerminalWorkspace:
                     for detector in ("volume", "frequency", "momentum"):
                         readiness = states[detector]
                         with ui.row().classes("detector"):
-                            ui.label(TITLES[detector]).style(f"color:{COLORS[detector]}")
+                            ui.label(TITLES[detector]).style(f"color:{event_colors(self.theme)[detector]}")
                             text = ("Активен" if readiness["ready"] else "Нет разброса в базе" if readiness["state"] == "flat"
                                     else f"Прогрев {readiness['observations']}/{readiness['required']}")
                             ui.label(text).classes("muted text-xs")

@@ -4,7 +4,14 @@ COLORS = {"volume": "#b6ef66", "frequency": "#6ca8ff", "momentum": "#c6a3ff",
           "imbalance": "#ffba74", "liquidity": "#ff8398"}
 
 
-def chart_options(bars, events):
+LIGHT_COLORS = {"volume": "#4c7d17", "frequency": "#2163b1", "momentum": "#7b40ba", "imbalance": "#a35a10", "liquidity": "#b93651"}
+
+
+def event_colors(theme):
+    return LIGHT_COLORS if theme == "light" else COLORS
+
+
+def chart_options(bars, events, theme="dark"):
     # Fixed budget: last close per bucket and summed volume; markers keep their exact timestamps.
     bars = list(bars)
     step = max(1, (len(bars) + 1399) // 1400)
@@ -16,7 +23,7 @@ def chart_options(bars, events):
             points.append([bars[index - 1].second * 1000 + 1, None])
         points.append([bar.second * 1000, bar.close])
         volumes.append([bar.second * 1000, sum(b.volume for b in group)])
-    return {
+    options = {
         "backgroundColor": "transparent", "animation": False,
         "textStyle": {"fontFamily": "Segoe UI, sans-serif", "color": "#a0aabb"},
         "grid": [{"left": 52, "right": 18, "top": 16, "bottom": 82},
@@ -43,7 +50,7 @@ def chart_options(bars, events):
                       "borderColor": "#26303c", "fillerColor": "rgba(182,239,102,.10)",
                       "handleStyle": {"color": "#90b858"}, "textStyle": {"color": "#8b97aa"}}],
         "series": [{"id": "price", "name": "Цена", "type": "line", "data": points,
-                    "showSymbol": len(bars) <= 300, "symbolSize": 5, "connectNulls": False,
+                    "showSymbol": len(bars) == 1, "symbolSize": 4, "connectNulls": True,
                     "lineStyle": {"width": 1.7, "color": "#b6ef66"},
                     "itemStyle": {"color": "#b6ef66"},
                     "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1,
@@ -57,3 +64,32 @@ def chart_options(bars, events):
                       "z": 10, "data": [{"value": [e.ts_ms, e.price], "event_id": e.id}
                                         for e in events if e.kind == kind and e.price > 0]} for kind, title in TITLES.items()]]}
 
+
+    if theme == "light":
+        replacements = {"#a0aabb": "#52647b", "#19212e": "#ffffff", "#354051": "#cad5e2",
+                        "#f3f6fa": "#172b42", "#29313e": "#c9d5e3", "#202733": "#dfe6ee",
+                        "#8b97aa": "#536880", "#6e7b8e": "#62778d", "#26303c": "#d5deea",
+                        "#90b858": "#527e30", "#344438": "#c1d8b9", "#111722": "#ffffff",
+                        "rgba(182,239,102,.14)": "rgba(55,120,35,.12)", "rgba(182,239,102,0)": "rgba(55,120,35,0)",
+                        "rgba(182,239,102,.10)": "rgba(55,120,35,.08)", **dict(zip(COLORS.values(), LIGHT_COLORS.values()))}
+        def convert(value):
+            if isinstance(value, dict):
+                return {k: convert(v) for k, v in value.items()}
+            if isinstance(value, list):
+                return [convert(v) for v in value]
+            return replacements.get(value, value) if isinstance(value, str) else value
+        options = convert(options)
+    return options
+
+
+def style_options(theme):
+    options = chart_options([], [], theme)
+    options.pop("series")
+    options.pop("dataZoom")  # Keep the user's zoom when changing theme.
+    def clean(value):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items() if not k.startswith(":")}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+    return clean(options)

@@ -89,3 +89,13 @@ class Database:
             return [{**dict(r), "payload": json.loads(r["payload"])} for r in db.execute(
                 "SELECT ts_ms,snapshot,payload FROM book_messages WHERE session_id=? ORDER BY seq", (session_id,))]
 
+    def clear_history(self, keep_sessions: tuple[str, ...] = ()) -> int:
+        """Delete archive records atomically, retaining explicitly active sessions."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            clause = " WHERE session_id NOT IN (" + ",".join("?" for _ in keep_sessions) + ")" if keep_sessions else ""
+            for table in ("book_messages", "anomalies", "trades"):
+                db.execute(f"DELETE FROM {table}" + clause, keep_sessions)
+            clause = " WHERE id NOT IN (" + ",".join("?" for _ in keep_sessions) + ")" if keep_sessions else ""
+            return db.execute("DELETE FROM sessions" + clause, keep_sessions).rowcount
+
