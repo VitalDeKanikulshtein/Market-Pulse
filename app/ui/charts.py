@@ -12,6 +12,8 @@ def chart_options(bars, events):
     for index in range(0, len(bars), step):
         group = bars[index:index + step]
         bar = group[-1]
+        if index and bar.second - bars[index - 1].second > 300:
+            points.append([bars[index - 1].second * 1000 + 1, None])
         points.append([bar.second * 1000, bar.close])
         volumes.append([bar.second * 1000, sum(b.volume for b in group)])
     return {
@@ -41,7 +43,8 @@ def chart_options(bars, events):
                       "borderColor": "#26303c", "fillerColor": "rgba(182,239,102,.10)",
                       "handleStyle": {"color": "#90b858"}, "textStyle": {"color": "#8b97aa"}}],
         "series": [{"id": "price", "name": "Цена", "type": "line", "data": points,
-                    "showSymbol": False, "lineStyle": {"width": 1.7, "color": "#b6ef66"},
+                    "showSymbol": len(bars) <= 300, "symbolSize": 5, "connectNulls": False,
+                    "lineStyle": {"width": 1.7, "color": "#b6ef66"},
                     "itemStyle": {"color": "#b6ef66"},
                     "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1,
                                             "colorStops": [{"offset": 0, "color": "rgba(182,239,102,.14)"},
@@ -52,5 +55,5 @@ def chart_options(bars, events):
                    *[{"id": kind, "name": title, "type": "scatter", "symbol": "diamond", "symbolSize": 12,
                       "itemStyle": {"color": COLORS[kind], "borderColor": "#111722", "borderWidth": 2},
                       "z": 10, "data": [{"value": [e.ts_ms, e.price], "event_id": e.id}
-                                        for e in events if e.kind == kind]} for kind, title in TITLES.items()]]}
+                                        for e in events if e.kind == kind and e.price > 0]} for kind, title in TITLES.items()]]}
 

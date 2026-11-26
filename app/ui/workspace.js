@@ -4,6 +4,7 @@ window.MarketWorkspace = {
   storage: 'marketpulse.dock.v3',
   read(key, fallback) { try {return JSON.parse(localStorage.getItem(key)) ?? fallback;} catch (_) {return fallback;} },
   init(selector) {
+    enableLiveSplitters();
     this.root = document.querySelector(selector);
     this.host = this.root.querySelector('.dock-layout');
     this.panels = this.root.querySelector('.dock-panels');
@@ -11,7 +12,7 @@ window.MarketWorkspace = {
     this.grid = new GoldenLayout.VirtualLayout(this.host,
       (container, config) => this.bind(container, config),
       container => {const b=this.bindings.get(container); if(b){b.observer.disconnect();b.el.style.display='none';} this.bindings.delete(container);});
-    this.grid.on('stateChanged', () => {if(!this.loading) this.save();});
+    this.grid.on('stateChanged', () => {if(!this.loading&&!this.isResizing) this.save();});
     this.grid.on('itemDestroyed', event => {
       const item=event.target;
       if (!this.loading && item.isComponent) emitEvent('dock_closed', {id:item.container.state.id});
@@ -86,7 +87,7 @@ window.MarketWorkspace = {
   save() {
     if(!this.grid?.isInitialised) return null;
     const config=GoldenLayout.LayoutConfig.fromResolved(this.grid.saveLayout());
-    if(!this.loading&&!this.mobile) localStorage.setItem(this.storage,JSON.stringify(config));
+    if(!this.loading&&!this.mobile&&!this.isResizing) localStorage.setItem(this.storage,JSON.stringify(config));
     return config;
   },
   clear() {this.loading=true;this.grid.clear();this.loading=false;return true;},

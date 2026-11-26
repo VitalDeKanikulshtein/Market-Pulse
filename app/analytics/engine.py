@@ -32,6 +32,7 @@ class AnalyticsEngine:
         self.config = config or AnalyticsConfig()
         self.current: Bar | None = None
         self.bars: deque[Bar] = deque(maxlen=3600)
+        self.price_bars: deque[Bar] = deque(maxlen=3600)
         self.events: deque[Anomaly] = deque(maxlen=2000)
         self.history = {(w, k): deque(maxlen=self.config.baseline_size)
                         for w in self.config.windows for k in ("volume", "frequency", "momentum")}
@@ -76,8 +77,20 @@ class AnalyticsEngine:
             p = float(trade.price)
             self.current = Bar(second, p, p, p, p)
             self.origin = second
+        if not self.current.count:
+            # An empty second carries the last close for time windows, but its first
+            # actual trade defines OHLC. A stale carried price is not a fresh open.
+            p = float(trade.price)
+            self.current = Bar(second, p, p, p, p)
         self.current.add(trade)
         return found
+
+    def chart_bars(self) -> list[Bar]:
+        """Observed seconds across statistical resets, including the unfinished second."""
+        result = list(self.price_bars)
+        if self.current is not None and self.current.count:
+            result.append(self.current)
+        return result
 
     def advance(self, ts_ms: int) -> list[Anomaly]:
         """Close completed seconds during a quiet live interval, using an explicit event-time watermark."""
@@ -96,6 +109,8 @@ class AnalyticsEngine:
     def _finish(self) -> list[Anomaly]:
         assert self.current is not None
         self.bars.append(self.current)
+        if self.current.count:
+            self.price_bars.append(self.current)
         result = []
         bars = list(self.bars)
         for window in self.config.windows:
@@ -103,16 +118,19 @@ class AnalyticsEngine:
                 continue
             subset = bars[-window:]
             count = sum(b.count for b in subset)
+            observed = [b for b in subset if b.count]
+            first = observed[0].open if observed else subset[0].open
             values = {"volume": sum(b.volume for b in subset), "frequency": float(count),
-                      "momentum": abs(math.log(subset[-1].close / subset[0].open)) * 100}
-            signed = (subset[-1].close / subset[0].open - 1) * 100
+                      "momentum": abs(math.log(subset[-1].close / first)) * 100}
+            signed = (subset[-1].close / first - 1) * 100
             for kind, value in values.items():
                 history = self.history[window, kind]
-                if count and len(history) >= self.config.min_observations:
+                enough_trades = count >= (2 if kind == "momentum" else 1)
+                if enough_trades and len(history) >= self.config.min_observations:
                     proof = evidence(value, list(history), logarithmic=kind != "momentum")
                     threshold = {"quiet": 7.0, "balanced": 5.5, "sensitive": 3.5}[self.config.sensitivity]
                     key = (window, kind)
-                    if (value > proof.percentile and proof.z >= threshold
+                    if (proof.usable and value > proof.percentile and proof.z >= threshold
                             and self.current.second - self.cooldowns.get(key, -10**12) >= self.config.cooldown):
                         metrics = {"current": value, "typical": proof.median, "ratio": proof.ratio,
                                    "robust_z": proof.z, "percentile_97_5": proof.percentile,
@@ -136,14 +154,23 @@ class AnalyticsEngine:
                                               f"сравнение с {len(history)} предыдущими окнами.", metrics))
                         self.cooldowns[key] = self.current.second
                 # Compare before inserting the current sample. Fixed event-time grid, no look-ahead.
-                if self.origin is not None and (self.current.second - self.origin + 1) % window == 0:
+                if (enough_trades and self.origin is not None
+                        and (self.current.second - self.origin + 1) % window == 0):
                     history.append(value)
         self.events.extend(result)
         return result
 
     def readiness(self) -> dict:
-        return {str(w): {"observations": len(self.history[w, "volume"]),
-                         "required": self.config.min_observations,
-                         "ready": len(self.history[w, "volume"]) >= self.config.min_observations}
-                for w in self.config.windows}
+        result = {}
+        for window in self.config.windows:
+            detectors = {}
+            for kind in ("volume", "frequency", "momentum"):
+                history = self.history[window, kind]
+                state = "warming"
+                if len(history) >= self.config.min_observations:
+                    state = "ready" if evidence(0, list(history), logarithmic=kind != "momentum").usable else "flat"
+                detectors[kind] = {"observations": len(history), "required": self.config.min_observations,
+                                   "ready": state == "ready", "state": state}
+            result[str(window)] = {**detectors["volume"], "detectors": detectors}
+        return result
 

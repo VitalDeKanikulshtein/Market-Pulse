@@ -31,6 +31,7 @@ def register_pages(service):
         ui.add_head_html('<link rel="stylesheet" href="/workspace-assets/golden-layout/goldenlayout-base.css"><link rel="stylesheet" href="/workspace-assets/golden-layout/goldenlayout-dark-theme.css">'
                          '<script src="/workspace-assets/golden-layout/golden-layout.js"></script>')
         ui.add_head_html('<script>' + Path(__file__).with_name('workspace.js').read_text(encoding='utf8') + '</script>')
+        ui.add_head_html('<script>' + Path(__file__).with_name('live_resize.js').read_text(encoding='utf8') + '</script>')
         ui.colors(primary="#b6ef66", secondary="#6ca8ff", positive="#b6ef66", dark="#121923")
         seen = {"account": None}
 
@@ -84,7 +85,7 @@ def register_pages(service):
             sensitivity_select = ui.select({"quiet": "Низкая · Z ≥ 7", "balanced": "Сбалансированная · Z ≥ 5,5",
                                             "sensitive": "Высокая · Z ≥ 3,5"}, value=service.config.sensitivity,
                                            label="Чувствительность").props("outlined").classes("w-full")
-            ui.label("База: минимум 20 неперекрывающихся окон. Повторное событие одного типа — "
+            ui.label("База: минимум 20 непустых неперекрывающихся окон. Повторное событие одного типа — "
                      "не чаще раза в 60 секунд.").classes("dialog-body")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Отмена", on_click=settings_dialog.close).props("flat").classes("button-ghost")
@@ -289,7 +290,7 @@ def register_pages(service):
 
         async def save_layout():
             await workspace.save_preset(preset_name.value or "Моя раскладка")
-            preset_select.set_options({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
+            preset_select.set_options({"layout_menu": "Выбрать…", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
                                        **{s: s for s in workspace.custom_presets}})
             preset_dialog.close()
             ui.notify("Раскладка сохранена", type="positive")
@@ -305,18 +306,19 @@ def register_pages(service):
             workspace.locked = not workspace.locked
             await ui.run_javascript(f"MarketWorkspace.locked({json.dumps(workspace.locked)})", timeout=10)
             lock_button.props("icon=lock" if workspace.locked else "icon=lock_open")
-            lock_button.set_text("Закреплено" if workspace.locked else "Раскладка")
+            lock_button.set_text("Закреплено" if workspace.locked else "Закрепить")
             await workspace.remember()
 
         with ui.row().classes("topbar"):
             with ui.row().classes("brand-group items-center"):
                 ui.html('<div class="wordmark">market<span>pulse</span></div>', sanitize=False)
-                demo_button = ui.button("DEMO", on_click=open_demo).props("flat no-caps dense").classes("mode-option brand-demo")
                 ui.label("/ CASSANDRA").classes("eyebrow hide-mobile")
             with ui.row().classes("header-actions"):
                 connection = ui.label().classes("connection-label")
                 mode_tag = ui.label().classes("tag")
-                live_button = ui.button("LIVE", on_click=open_live).props("unelevated no-caps dense").classes("mode-option mode-live")
+                with ui.row().classes("mode-switch").props('role="group" aria-label="Источник данных"'):
+                    demo_button = ui.button("DEMO", on_click=open_demo).props("flat no-caps dense").classes("mode-option")
+                    live_button = ui.button("LIVE", on_click=open_live).props("flat no-caps dense").classes("mode-option")
                 account_button = ui.button("Войти", icon="login", on_click=open_account).props("flat no-caps dense").classes("button-ghost account-button")
 
         with ui.row().classes("workspace-toolbar"):
@@ -326,10 +328,11 @@ def register_pages(service):
                     with ui.menu():
                         for kind, label in PANEL_TYPES.items():
                             ui.menu_item(label, on_click=lambda _, k=kind: workspace.add_panel(k))
-                preset_select = ui.select({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов"},
-                                           value="layout_menu", on_change=apply_preset).props("dense outlined options-dense").classes("preset-select")
+                ui.label("Схема окон").classes("control-caption hide-mobile")
+                preset_select = ui.select({"layout_menu": "Выбрать…", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов"},
+                                           value="layout_menu", on_change=apply_preset).props('dense outlined options-dense aria-label="Схема окон"').classes("preset-select")
                 ui.button(icon="save", on_click=preset_dialog.open).props('flat dense round aria-label="Сохранить раскладку"').tooltip("Сохранить раскладку")
-                lock_button = ui.button("Раскладка", icon="lock_open", on_click=lock_layout).props("flat dense no-caps").classes("layout-lock hide-mobile")
+                lock_button = ui.button("Закрепить", icon="lock_open", on_click=lock_layout).props("flat dense no-caps").classes("layout-lock hide-mobile")
                 with ui.row().classes("items-center gap-2 hide-mobile") as layout_loading:
                     ui.spinner(size="14px")
                     ui.label("Подготовка…").classes("muted text-xs")
@@ -338,10 +341,11 @@ def register_pages(service):
                 ui.button("История", icon="history", on_click=history).props("flat dense no-caps").classes("button-ghost")
                 ui.button("Настройки", icon="tune", on_click=settings_dialog.open).props("flat dense no-caps").classes("button-ghost")
 
-        with ui.row().classes("replay"):
+        with ui.row().classes("replay") as replay_panel:
             play_button = ui.button("Запустить демо", icon="play_arrow", on_click=service.toggle_play).props("dense no-caps").classes("button-main")
             ui.button(icon="replay", on_click=reset_demo).props("flat round dense").tooltip("Сбросить демо")
             replay_clock = ui.label().classes("replay-time")
+            ui.label("Скорость").classes("control-caption")
             speed_select = ui.select({1: "1×", 4: "4×", 12: "12×", 30: "30×", 60: "60×"}, value=service.speed,
                                      on_change=lambda e: service.set_speed(float(e.value))).props("dense outlined options-dense").classes("speed-select")
             async def seek(event):
@@ -375,6 +379,7 @@ def register_pages(service):
                 account_button.props("icon=account_circle" if signed_in else "icon=login")
             mode_tag.set_text(service.mode)
             mode_tag.set_visibility(service.mode == "REPLAY")
+            replay_panel.set_visibility(service.mode != "LIVE")
             demo_button.props(f"aria-pressed={'true' if service.mode == 'DEMO' else 'false'}")
             live_button.props(f"aria-pressed={'true' if service.mode == 'LIVE' else 'false'}")
             connection.set_visibility(service.mode == "LIVE")
@@ -401,8 +406,8 @@ def register_pages(service):
             try:
                 await workspace.start()
                 lock_button.props("icon=lock" if workspace.locked else "icon=lock_open")
-                lock_button.set_text("Закреплено" if workspace.locked else "Раскладка")
-                preset_select.set_options({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
+                lock_button.set_text("Закреплено" if workspace.locked else "Закрепить")
+                preset_select.set_options({"layout_menu": "Выбрать…", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
                                            **{s: s for s in workspace.custom_presets}})
                 value = await ui.run_javascript("JSON.parse(localStorage.getItem('marketpulse.settings')||'{}')", timeout=10)
                 if isinstance(value, dict) and value.get("window") in (10, 30, 60) and value.get("sensitivity") in ("quiet", "balanced", "sensitive"):

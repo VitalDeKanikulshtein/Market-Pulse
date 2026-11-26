@@ -57,8 +57,15 @@ def serve(port):
     service.market = MarketClient(settings.api_url, service.auth, service._http)
 
     async def fake_live(instrument):
-        # Only UI mode persistence is under test; transport has separate WebSocket tests.
+        # No network transport. One unfinished trade exercises sparse LIVE rendering.
+        from decimal import Decimal
+        from app.analytics import AnalyticsEngine
+        from app.models import Trade
+        await service.clear_additional()
+        await service._stop()
         service.instrument = instrument
+        service.engine = AnalyticsEngine(instrument.security_id, service.config)
+        service.engine.ingest(Trade(instrument.security_id, int(time.time() * 1000), Decimal("43.04"), 17, 0))
         service.mode, service.synthetic, service.state = "LIVE", False, "waiting"
         service.version += 1
     service.live = fake_live
@@ -128,6 +135,9 @@ async def check(port):
                 await expect(page.locator('.catalog-table tbody tr')).to_have_count(2)
                 await page.screenshot(path=str(WORK/'catalog.png'))
                 await page.get_by_role("button", name="Подключить LIVE", exact=True).click()
+                await expect(page.locator('.replay')).to_be_hidden()
+                await page.wait_for_function("""() => {const el=document.querySelector('.chart');const c=el&&getElement(el.id.slice(1)).chart;
+                  if(!c)return false;const s=c.getOption().series;return s[0].showSymbol&&s[0].data.length===1&&s[1].data[0][1]===17;}""")
                 for _ in range(2):
                     await page.reload()
                     await expect(header.get_by_role("button", name="Аккаунт", exact=True)).to_be_visible()
@@ -139,11 +149,15 @@ async def check(port):
                 await expect(page.get_by_label("Пароль", exact=True)).to_be_hidden()
                 status = (await client.get(url + "/__test_status")).json()
                 assert status == {"login_calls": 1, "session": True, "mode": "LIVE"}, status
+                await page.get_by_role("button", name="Закрыть", exact=True).click()
+                await page.get_by_role("button", name="DEMO", exact=True).click()
+                await expect(page.locator('.replay')).to_be_visible(timeout=15000)
+                await expect(page.locator('.replay')).to_contain_text('Скорость')
                 assert not errors, errors
                 await browser.close()
                 print(json.dumps({"ok": True, "reloads": 2, "login_calls": 1,
                                   "account_restored": True, "live_mode_retained": True,
-                                  "backend": "mock", "catalog": ["browse-without-typing", "search", "boards", "favorites", "multi-selection"], "production_connection_untouched": True}))
+                                  "backend": "mock", "single_unfinished_tick_visible": True, "live_hides_replay": True, "catalog": ["browse-without-typing", "search", "boards", "favorites", "multi-selection"], "production_connection_untouched": True}))
     finally:
         process.terminate()
         try:

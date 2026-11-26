@@ -11,6 +11,7 @@ class Evidence:
     z: float
     score: float
     ratio: float | None
+    usable: bool = True
 
 
 def evidence(value: float, history: list[float], *, logarithmic: bool = True) -> Evidence:
@@ -28,9 +29,14 @@ def evidence(value: float, history: list[float], *, logarithmic: bool = True) ->
     center = float(np.median(transformed))
     mad = float(np.median(np.abs(transformed - center)))
     q25, q75 = np.percentile(transformed, [25, 75])
-    scale = max(1.4826 * mad, float(q75 - q25) / 1.349, abs(center) * 1e-6, 1e-9)
-    z = max(0.0, (x - center) / scale)
+    scale = max(1.4826 * mad, float(q75 - q25) / 1.349)
     median = float(np.median(raw))
-    return Evidence(median, float(np.percentile(raw, 97.5)), z,
-                    round(100 * -math.expm1(-z / 6), 1), value / median if median > 0 else None)
+    percentile = float(np.percentile(raw, 97.5))
+    ratio = value / median if median > 0 else None
+    # A flat reference has no estimable robust dispersion. Dividing by an arbitrary
+    # epsilon produced Z-scores in the billions on illiquid instruments.
+    if scale <= np.finfo(float).eps * max(1.0, abs(center)) * 8:
+        return Evidence(median, percentile, 0, 0, ratio, usable=False)
+    z = max(0.0, (x - center) / scale)
+    return Evidence(median, percentile, z, round(100 * -math.expm1(-z / 6), 1), ratio)
 

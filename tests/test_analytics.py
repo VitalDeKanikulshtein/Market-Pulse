@@ -81,6 +81,41 @@ def test_statistics_hand_calculated_and_degenerate():
     assert evidence(0, [0] * 20).score == 0
     assert evidence(1, [0] * 20).ratio is None
     assert evidence(1, []).score == 0
+    assert not evidence(1000, [0] * 20).usable
+    assert not evidence(0.4, [0] * 20, logarithmic=False).usable
+
+
+def test_sparse_trades_keep_plot_history_without_false_impulses():
+    engine = AnalyticsEngine("X")
+    # Similar to the observed ABIO/ABRD stream: isolated trades, long pauses.
+    for n in range(30):
+        engine.ingest(Trade("X", START_MS + n * 900_000, Decimal("100") + n, 1, 0))
+    assert len(engine.chart_bars()) == 30
+    assert engine.chart_bars()[-1].close == 129
+    assert not engine.events
+    assert engine.readiness()["30"]["observations"] == 0
+
+
+def test_empty_windows_do_not_warm_up_illiquid_instrument():
+    engine = AnalyticsEngine("X")
+    for n in range(40):
+        engine.ingest(Trade("X", START_MS + n * 60_000, Decimal("100"), 1, 0))
+    assert not engine.events
+    assert not engine.history[30, "momentum"]
+
+
+def test_first_trade_visible_before_next_trade_and_after_long_pause():
+    from app.ui.charts import chart_options
+    engine = AnalyticsEngine("X")
+    engine.ingest(Trade("X", START_MS, Decimal("43.04"), 12, 0))
+    options = chart_options(engine.chart_bars(), [])
+    assert options["series"][0]["showSymbol"]
+    assert options["series"][0]["data"] == [[START_MS, 43.04]]
+    assert options["series"][1]["data"] == [[START_MS, 12]]
+    engine.ingest(Trade("X", START_MS + 900_000, Decimal("44"), 7, 0))
+    options = chart_options(engine.chart_bars(), [])
+    assert options["series"][0]["data"] == [[START_MS, 43.04], [START_MS + 1, None], [START_MS + 900_000, 44]]
+    assert sum(v[1] for v in options["series"][1]["data"]) == 19
 
 
 def test_sensitivity_does_not_increase_events_when_reduced(demo):

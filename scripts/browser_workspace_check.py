@@ -44,7 +44,17 @@ async def check(url):
         feed_before = await feed.bounding_box()
         x,y=box['x']+3,box['y']+80
         await page.mouse.move(x,y);await page.mouse.down()
-        await page.mouse.move(x-140,y,steps=20);await page.mouse.up()
+        await page.mouse.move(x-70,y,steps=10)
+        await page.wait_for_timeout(150)
+        during=await widget.bounding_box()
+        canvas_during=await widget.locator('canvas').first.bounding_box()
+        assert during['width'] < before['width'] - 40, (before,during)
+        assert canvas_during['width'] < canvas_before['width'] - 40
+        await page.mouse.move(x-140,y,steps=10)
+        await page.wait_for_timeout(150)
+        during_second=await widget.bounding_box()
+        assert during_second['width'] < during['width'] - 40
+        await page.mouse.up()
         await page.wait_for_timeout(400)
         after=await widget.bounding_box();feed_after=await feed.bounding_box()
         canvas_after=await widget.locator('canvas').first.bounding_box()
@@ -54,7 +64,7 @@ async def check(url):
         vertical=await page.locator('.lm_splitter.lm_vertical').first.bounding_box()
         await page.mouse.move(vertical['x']+80,vertical['y']+3);await page.mouse.down()
         await page.mouse.move(vertical['x']+80,vertical['y']+63,steps=15);await page.mouse.up()
-        await page.get_by_role("button", name="Раскладка", exact=True).click()
+        await page.get_by_role("button", name="Закрепить", exact=True).click()
         await page.wait_for_function("MarketWorkspace.root.classList.contains('is-locked')")
         locked_box=await widget.bounding_box()
         box=await splitter.bounding_box()
@@ -86,6 +96,7 @@ async def check(url):
         await expect(page.locator('.dock-panel')).to_have_count(old_count)
         print("Shared edges, docking preview, tile selection and close/add passed",flush=True)
 
+        await page.wait_for_function("!document.querySelector('.preset-select').classList.contains('q-field--disabled')")
         await page.locator(".preset-select").click()
         await page.get_by_role("option", name="4 графика", exact=True).click()
         await expect(page.locator(".chart")).to_have_count(4, timeout=60000)
@@ -96,6 +107,7 @@ async def check(url):
         await expect(page.get_by_text("Сохранить раскладку", exact=True)).to_be_hidden()
 
         started = time.monotonic()
+        await page.wait_for_function("!document.querySelector('.preset-select').classList.contains('q-field--disabled')")
         await page.locator(".preset-select").click()
         await page.get_by_role("option", name="10 инструментов", exact=True).click()
         await expect(page.locator(".chart")).to_have_count(10, timeout=90000)
@@ -162,9 +174,11 @@ async def check(url):
         await page.get_by_role("button", name="Отмена", exact=True).click()
         await expect(page.get_by_text("Вход в Cassandra", exact=True)).to_be_hidden()
         # Restore the saved custom preset, then arrange ten charts for the final screenshot.
+        await page.wait_for_function("!document.querySelector('.preset-select').classList.contains('q-field--disabled')")
         await page.locator(".preset-select").click()
         await page.get_by_role("option", name="Четыре окна", exact=True).click()
         await expect(page.locator(".chart")).to_have_count(4, timeout=30000)
+        await page.wait_for_function("!document.querySelector('.preset-select').classList.contains('q-field--disabled')")
         await page.locator(".preset-select").click()
         await page.get_by_role("option", name="10 инструментов", exact=True).click()
         await expect(page.locator(".chart")).to_have_count(10, timeout=30000)
@@ -191,7 +205,7 @@ async def check(url):
         assert not errors, errors
         print(json.dumps({"ok": True, "offline": True, "initial_points": points,
                           "ten_chart_setup_seconds": ten_seconds, "console_errors": errors,
-                          "checks": ["shared-splitters", "canvas-resize", "docking-preview", "whole-tile-selection", "bounds", "layout-lock", "close-add",
+                          "checks": ["continuous-splitters-before-mouseup", "canvas-resize", "docking-preview", "whole-tile-selection", "bounds", "layout-lock", "close-add",
                                      "four-charts", "custom-preset", "ten-streams", "unified-feed", "event-detail", "marker-click", "filters",
                                      "reload-layout", "book-panel", "remove-add-symbol", "live-auth-guard", "mobile",
                                      "history-replay", "analysis-settings"]}, indent=2))

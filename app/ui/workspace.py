@@ -390,7 +390,7 @@ class TerminalWorkspace:
                 widget["activity"].set_text(f"{fmt(snapshot['volume'])} лот. · {fmt(snapshot['frequency'], 1)} сделок/с")
                 widget["status"].set_text({"streaming": "LIVE", "reconnecting": "Переподключение", "stale": "Нет данных",
                     "error": "Ошибка", "connecting": "Подключение", "waiting": "Ожидание"}.get(worker.state, worker.mode))
-                options = chart_options(worker.engine.bars, list(reversed(self.events(worker.instrument.security_id))))
+                options = chart_options(worker.engine.chart_bars(), list(reversed(self.events(worker.instrument.security_id))))
                 if widget["engine"] is not worker.engine:
                     widget["engine"] = worker.engine
                     widget["chart"].run_chart_method("dispatchAction", {"type": "dataZoom", "start": 0, "end": 100})
@@ -399,11 +399,14 @@ class TerminalWorkspace:
                 widget["title"].set_text(f"Детекторы · {self.focus.split('@')[0]}")
                 widget["content"].clear()
                 with widget["content"]:
+                    states = next(iter(focused.engine.readiness().values()))["detectors"]
                     for detector in ("volume", "frequency", "momentum"):
-                        readiness = next(iter(focused.engine.readiness().values()))
+                        readiness = states[detector]
                         with ui.row().classes("detector"):
                             ui.label(TITLES[detector]).style(f"color:{COLORS[detector]}")
-                            ui.label("Активен" if readiness["ready"] else f"Прогрев {readiness['observations']}/{readiness['required']}").classes("muted text-xs")
+                            text = ("Активен" if readiness["ready"] else "Нет разброса в базе" if readiness["state"] == "flat"
+                                    else f"Прогрев {readiness['observations']}/{readiness['required']}")
+                            ui.label(text).classes("muted text-xs")
                     ui.label(f"Окно {focused.config.windows[0]} с · " + {"quiet": "Низкая", "balanced": "Средняя", "sensitive": "Высокая"}[focused.config.sensitivity] + " чувствительность").classes("muted text-xs")
             elif kind == "book":
                 widget["title"].set_text(f"Стакан · {self.focus.split('@')[0]}")
