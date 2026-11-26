@@ -166,6 +166,7 @@ class InstrumentPicker:
         if not self.selected:
             return
         self.connect.disable()
+        notice = ui.notification("Подключение выбранных инструментов…", position="bottom-right", spinner=True, timeout=None)
         try:
             await self.on_connect(list(self.selected.values()), self.adding)
             for s, i in self.selected.items():
@@ -173,9 +174,13 @@ class InstrumentPicker:
                 self.recent[s] = {"name": i.name, "board": i.board}
             await self.remember()
             self.dialog.close()
+            ui.notify("Графики открыты · ожидание рыночных данных", position="bottom-right", type="info")
         except ValueError as error:
             self.message.set_text(str(error))
+            ui.notify(str(error), position="bottom-right", type="warning")
         except Exception:
             self.message.set_text("Не удалось подключить инструменты. Повторите попытку.")
+            ui.notify("Не удалось подключить инструменты", position="bottom-right", type="negative")
         finally:
+            notice.dismiss()
             self.connect.set_enabled(bool(self.selected))

@@ -37,7 +37,7 @@ def register_pages(service):
         ui.add_css(Path(__file__).with_name("themes.css").read_text(encoding="utf8"))
         appearance = Appearance()
         ui.colors(primary="#b6ef66", secondary="#6ca8ff", positive="#b6ef66", dark="#121923")
-        seen = {"account": None}
+        seen = {"account": None, "connections": {}}
 
         with ui.dialog() as detail, ui.column().classes("dialog-card"):
             detail_title = ui.label().classes("dialog-title")
@@ -200,15 +200,10 @@ def register_pages(service):
             if adding and service.mode == "LIVE":
                 existing = [w.instrument for w in service.additional_services.values()]
                 await service.set_additional_instruments(existing + instruments)
-                for instrument in instruments:
-                    await workspace.add_panel("chart", instrument.security_id)
             else:
                 await service.live(instruments[0])
                 await service.set_additional_instruments(instruments[1:])
-                await source_changed()
-                for instrument in instruments[1:]:
-                    await workspace.add_panel("chart", instrument.security_id)
-            await workspace.remember()
+            await source_changed()
 
         with ui.dialog() as login_dialog, ui.column().classes("dialog-card"):
             ui.label("Вход в Cassandra").classes("dialog-title")
@@ -241,8 +236,7 @@ def register_pages(service):
         async def source_changed():
             workspace.focus = service.instrument.security_id
             workspace.specs = workspace.validate_specs(workspace.specs)
-            if not any(p["type"] == "chart" for p in workspace.specs):
-                workspace.specs.insert(0, {"id": "primary", "type": "chart", "security": service.instrument.security_id})
+            workspace.ensure_chart_specs()
             layout = await ui.run_javascript("MarketWorkspace.save()", timeout=10)
             await workspace.rebuild(layout)
             await refresh(force=True)
@@ -265,19 +259,20 @@ def register_pages(service):
 
         async def apply_demo_symbols():
             demo_apply.disable()
+            notice = ui.notification("Подготовка инструментов…", position="bottom-right", spinner=True, timeout=None)
             try:
-                previous = set(service.tracked_services())
                 await service.set_additional_instruments(demo_select.value or [])
                 workspace.specs = workspace.validate_specs(workspace.specs)
+                workspace.ensure_chart_specs()
                 layout = await ui.run_javascript("MarketWorkspace.save()", timeout=10)
                 await workspace.rebuild(layout)
-                for symbol in set(service.tracked_services()) - previous:
-                    await workspace.add_panel("chart", symbol)
                 await workspace.remember()
                 demo_dialog.close()
+                ui.notify("Инструменты готовы", type="positive", position="bottom-right")
             except (ValueError, KeyError) as error:
                 ui.notify(str(error), type="warning")
             finally:
+                notice.dismiss()
                 demo_apply.enable()
 
         with ui.dialog() as demo_dialog, ui.column().classes("dialog-card"):
@@ -300,12 +295,14 @@ def register_pages(service):
             if not workspace.started or not event.value or event.value == "layout_menu":
                 return
             preset_select.disable()
+            notice = ui.notification("Подготовка схемы окон…", position="bottom-right", spinner=True, timeout=None)
             layout_loading.set_visibility(True)
             try:
                 await workspace.preset(event.value)
             except Exception:
-                ui.notify("Не удалось применить раскладку", type="negative")
+                ui.notify("Не удалось применить раскладку", type="negative", position="bottom-right")
             finally:
+                notice.dismiss()
                 layout_loading.set_visibility(False)
                 preset_select.enable()
 
@@ -396,6 +393,16 @@ def register_pages(service):
             ui.label("МСК").classes("time-zone")
 
         async def refresh(force=False):
+            if service.mode == "LIVE":
+                states = {s: w.state for s, w in service.tracked_services().items()}
+                for symbol, state in states.items():
+                    if seen["connections"].get(symbol) != state and state in ("error", "reconnecting", "stale", "streaming"):
+                        label = {"error": "Ошибка подключения", "reconnecting": "Переподключение", "stale": "Нет новых данных", "streaming": "Данные поступают"}[state]
+                        ui.notify(f"{symbol.split('@')[0]} · {label}", position="bottom-right",
+                                  type="negative" if state == "error" else "positive" if state == "streaming" else "warning")
+                seen["connections"] = states
+            else:
+                seen["connections"] = {}
             signed_in = service.auth.has_session
             if seen["account"] != signed_in:
                 if seen["account"] and not signed_in:

@@ -142,3 +142,16 @@
 :root[data-preset] .button-main .q-btn__content,:root[data-preset] .mode-switch .mode-option[aria-pressed="true"] .q-btn__content,:root[data-preset] .q-btn.bg-primary .q-btn__content {color:var(--on-accent)!important}
 :root[data-preset] .eyebrow,:root[data-preset] .control-caption,:root[data-preset] .replay-time,:root[data-preset] .chart-state,:root[data-preset] .event-time,:root[data-preset] .watch-columns,:root[data-preset] .statusbar {color:var(--muted)!important}
 :root[data-preset] .lm_controls .lm_maximise:before,:root[data-preset] .lm_tab .lm_close_tab:before {color:var(--muted)}
+
+/* Keep floating labels readable and independent of toolbar density. */
+.settings-dialog .q-field--outlined .q-field__control {height:52px!important;min-height:52px!important}
+.settings-dialog .q-field--outlined .q-field__marginal {height:52px!important}
+.settings-dialog .q-field--labeled .q-field__native {padding-top:23px!important;padding-bottom:7px!important;line-height:20px!important;font-size:13px!important}
+.settings-dialog .q-field--labeled .q-field__label {top:16px;line-height:20px;font-size:13px}
+.settings-dialog .q-field--float .q-field__label {transform:translateY(-6px) scale(.8)!important}
+.settings-dialog .q-field .q-btn {width:32px!important;height:32px!important;min-height:32px!important}
+.dock-workspace .lm_header {height:32px!important}
+.dock-workspace .lm_header .lm_tab {height:31px!important;line-height:30px!important;box-sizing:border-box!important;padding-top:0!important;padding-bottom:0!important}
+.dock-workspace .lm_header .lm_title {display:inline-block;line-height:30px!important;vertical-align:top}
+.dock-workspace .lm_header .lm_close_tab {top:7px!important}
+.dock-panel .watch-hint {display:block!important;padding:6px 10px 12px;font-size:11px;line-height:1.5;color:var(--muted)}

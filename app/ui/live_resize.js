@@ -11,6 +11,8 @@ window.enableLiveSplitters = function () {
   function apply(row) {
     const s = row.pulseSplit;
     if (!s) return;
+    const now = performance.now();
+    row.pulseLastPaint = now;
     const ratio = (s.beforePixels + row._splitterPosition) / s.totalPixels;
     s.before.size = ratio * s.totalRelative;
     s.after.size = (1 - ratio) * s.totalRelative;
@@ -28,7 +30,7 @@ window.enableLiveSplitters = function () {
   };
   proto.onSplitterDrag = function (splitter, x, y) {
     drag.call(this, splitter, x, y);
-    if (!this.pulseSplit || this.pulseSplit.frame) return;
+    if (!this.pulseSplit || this.pulseSplit.frame || performance.now() - (this.pulseLastPaint || 0) < 32) return;
     this.pulseSplit.frame = requestAnimationFrame(() => {
       if (!this.pulseSplit) return;
       this.pulseSplit.frame = 0;

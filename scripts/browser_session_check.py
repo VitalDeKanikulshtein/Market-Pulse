@@ -68,6 +68,15 @@ def serve(port):
         service.engine.ingest(Trade(instrument.security_id, int(time.time() * 1000), Decimal("43.04"), 17, 0))
         service.mode, service.synthetic, service.state = "LIVE", False, "waiting"
         service.version += 1
+    async def fake_child_stream(worker):
+        instrument = worker.instrument
+        from decimal import Decimal
+        from app.models import Trade
+        worker.engine.ingest(Trade(instrument.security_id, int(time.time() * 1000), Decimal("43.04"), 17, 0))
+        worker.state = "streaming"
+        worker.version += 1
+        await asyncio.Event().wait()
+    PulseService._live_loop = fake_child_stream
     service.live = fake_live
     app.on_startup(service.startup)
     app.on_shutdown(service.shutdown)
@@ -126,7 +135,6 @@ async def check(port):
                 await expect(page.locator('.catalog-table tbody tr').first).to_contain_text('GAZP')
                 await page.locator('.catalog-table tbody tr').first.click()
                 await expect(page.locator('.catalog-selection')).to_contain_text('Выбрано: 2')
-                await page.locator('.catalog-table tbody tr').first.click()
                 await page.get_by_label('Поиск инструментов',exact=True).fill('')
                 await page.get_by_role('button',name='Фьючерсы MOEX',exact=True).click()
                 await expect(page.locator('.catalog-table tbody tr').first).to_contain_text('10021')
@@ -136,6 +144,9 @@ async def check(port):
                 await page.screenshot(path=str(WORK/'catalog.png'))
                 await page.get_by_role("button", name="Подключить LIVE", exact=True).click()
                 await expect(page.locator('.replay')).to_be_hidden()
+                await expect(page.locator('.watch-row')).to_have_count(2, timeout=20000)
+                await expect(page.locator('.chart')).to_have_count(2)
+                await expect(page.locator('[data-panel-type=chart] .panel-title')).to_contain_text(['SBER','GAZP'])
                 await page.wait_for_function("""() => {const el=document.querySelector('.chart');const c=el&&getElement(el.id.slice(1)).chart;
                   if(!c)return false;const s=c.getOption().series;return s[0].showSymbol&&s[0].data.length===1&&s[1].data[0][1]===17;}""")
                 for _ in range(2):

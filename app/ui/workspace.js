@@ -79,7 +79,7 @@ window.MarketWorkspace = {
     try {
       this.grid.loadLayout({root:ids.size?root:undefined,
         settings:{constrainDragToContainer:true,reorderEnabled:!this.isLocked,responsiveMode:'none'},
-        dimensions:{borderWidth:6,borderGrabWidth:14,headerHeight:28,defaultMinItemHeight:'110px',defaultMinItemWidth:'140px',dragProxyWidth:220,dragProxyHeight:80},
+        dimensions:{borderWidth:6,borderGrabWidth:14,headerHeight:32,defaultMinItemHeight:'110px',defaultMinItemWidth:'140px',dragProxyWidth:220,dragProxyHeight:80},
         header:{popout:false,close:'Закрыть окно',maximise:'Развернуть',minimise:'Восстановить',tabDropdown:'Другие вкладки'}});
       this.grid.setSize(this.host.clientWidth,this.host.clientHeight);
     } finally {this.loading=false;}

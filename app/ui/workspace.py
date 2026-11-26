@@ -166,6 +166,7 @@ class TerminalWorkspace:
                             ui.button(icon="playlist_remove", on_click=self.clear_symbols).props('flat dense round aria-label="Убрать все инструменты"').tooltip("Убрать все инструменты")
                         self.watch_container = ui.column().classes("watch-rows")
                         self.watch_status = ui.label().classes("watch-status")
+                        ui.label("Выберите тикер, чтобы открыть график").classes("watch-hint")
                         with ui.column().classes("focus-summary"):
                             self.focus_title = ui.label().classes("font-semibold")
                             self.focus_name = ui.label().classes("muted text-xs")
@@ -207,6 +208,13 @@ class TerminalWorkspace:
             self.specs = [p for p in self.specs if p["id"] != panel_id]
             self.empty.set_visibility(not self.specs)
             await self.remember()
+
+    def ensure_chart_specs(self):
+        """Create all missing charts before one layout update (up to 16 streams)."""
+        opened = {p["security"] for p in self.specs if p["type"] == "chart"}
+        for symbol in self.workers():
+            if symbol not in opened and len(self.specs) < 20:
+                self.specs.append({"id": "p" + uuid4().hex[:10], "type": "chart", "security": symbol})
 
     async def add_panel(self, kind, security=None):
         if kind not in PANEL_TYPES:
