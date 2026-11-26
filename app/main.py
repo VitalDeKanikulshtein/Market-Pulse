@@ -24,13 +24,14 @@ async def health():
 @app.get("/api/status", summary="Текущее состояние радара", tags=["Диагностика"])
 async def status():
     """Режим, соединение, инструмент, цена, активность и готовность детекторов общей сессии."""
-    return service.snapshot()
+    return {**service.snapshot(), "instruments": {s: w.snapshot() for s, w in service.tracked_services().items()}}
 
 
 @app.get("/api/events", summary="События текущей сессии", tags=["События"])
 async def events():
     """До 2 000 событий по времени: тип, балл необычности, объяснение и числовые метрики."""
-    return [e.to_dict() for e in sorted(service.engine.events, key=lambda e: (e.ts_ms, e.id))]
+    rows = [e for worker in service.tracked_services().values() for e in worker.engine.events]
+    return [e.to_dict() for e in sorted(rows, key=lambda e: (e.ts_ms, e.id))[-2000:]]
 
 
 @app.get("/api/sessions", summary="Записанные сессии", tags=["История"])

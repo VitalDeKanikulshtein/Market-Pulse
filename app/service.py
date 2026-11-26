@@ -57,6 +57,63 @@ class PulseService:
         self.market = MarketClient(settings.api_url, self.auth, self._http)
         self._lock = asyncio.Lock()
         self._reconnected = False
+        self.additional_services: dict[str, PulseService] = {}
+        self._workspace_lock = asyncio.Lock()
+
+    def tracked_services(self) -> dict[str, "PulseService"]:
+        return {self.instrument.security_id: self, **self.additional_services}
+
+    async def clear_additional(self):
+        async with self._workspace_lock:
+            children, self.additional_services = self.additional_services, {}
+            await asyncio.gather(*(child.shutdown() for child in children.values()))
+
+    async def set_additional_instruments(self, instruments: list[str | Instrument]):
+        """One isolated stream/engine per symbol, one shared rotating authentication pair.
+
+        LIVE accepts metadata obtained from Security API, never the DEMO catalogue.
+        Removing a symbol cancels and awaits its subscriptions before releasing it.
+        """
+        async with self._workspace_lock:
+            if self.mode == "REPLAY" and instruments:
+                raise ValueError("В записи доступен один инструмент. Переключитесь в DEMO или LIVE.")
+            requested = {}
+            for value in instruments:
+                if self.mode == "LIVE" and not isinstance(value, Instrument):
+                    raise ValueError("Для LIVE выберите инструмент из справочника Cassandra")
+                instrument = value if isinstance(value, Instrument) else INSTRUMENTS[value]
+                if instrument.security_id != self.instrument.security_id:
+                    requested[instrument.security_id] = instrument
+            if len(requested) > 15:
+                raise ValueError("Максимум 16 инструментов в рабочем пространстве")
+            for security_id in set(self.additional_services) - requested.keys():
+                await self.additional_services.pop(security_id).shutdown()
+            for security_id, instrument in requested.items():
+                if security_id in self.additional_services:
+                    continue
+                child = PulseService(self.settings)
+                child.auth, child.market = self.auth, self.market
+                child.config = self.config
+                try:
+                    if self.mode == "LIVE":
+                        await child.live(instrument)
+                    else:
+                        await child.demo(security_id)
+                        if child.current_ms != self.current_ms:
+                            await child._seek(self.current_ms)
+                        child.playing = self.playing
+                        child.state = "playing" if self.playing else "paused"
+                    child.speed = self.speed
+                    self.additional_services[security_id] = child
+                except BaseException:
+                    await child.shutdown()
+                    raise
+            self.version += 1
+
+    def set_speed(self, value: float):
+        for worker in self.tracked_services().values():
+            worker.speed = max(1, min(60, float(value)))
+        self.version += 1
 
     async def startup(self):
         await self.demo(self.instrument.security_id)
@@ -67,6 +124,8 @@ class PulseService:
         # Commit only validated credentials. Existing connections keep their manager until source switch.
         self.auth = candidate
         self.market = MarketClient(self.settings.api_url, candidate, self._http)
+        for child in self.additional_services.values():
+            child.auth, child.market = self.auth, self.market
 
     async def _stop(self):
         self.playing = False
@@ -77,10 +136,14 @@ class PulseService:
             self._task = None
 
     async def shutdown(self):
+        await self.clear_additional()
         await self._stop()
         await self._http.aclose()
 
     async def demo(self, security_id: str):
+        if security_id not in INSTRUMENTS:
+            raise ValueError("Инструмент отсутствует в DEMO")
+        await self.clear_additional()
         async with self._lock:
             await self._stop()
             self.instrument = INSTRUMENTS[security_id]
@@ -112,6 +175,7 @@ class PulseService:
                 raise ValueError("В сессии ещё нет сделок")
             if session["count"] > 200_000:
                 raise ValueError("Для интерактивного повтора выберите сессию до 200 000 сделок")
+            await self.clear_additional()
             await self._stop()
             self.dataset = await asyncio.to_thread(self.db.read, session_id)
             self.book_records = await asyncio.to_thread(self.db.read_books, session_id)
@@ -134,6 +198,7 @@ class PulseService:
         async with self._lock:
             target = self.timestamps[0] + max(0, min(1, fraction)) * (self.timestamps[-1] - self.timestamps[0])
             await self._seek(int(target))
+        await asyncio.gather(*(child.seek(fraction) for child in list(self.additional_services.values())))
 
     async def _seek(self, target: int):
         self.playing = False
@@ -178,6 +243,8 @@ class PulseService:
             else:
                 await self._seek(self.current_ms)
             self.version += 1
+        await asyncio.gather(*(child.configure(window, sensitivity)
+                               for child in list(self.additional_services.values())))
 
     def toggle_play(self):
         if self.mode == "LIVE":
@@ -186,6 +253,10 @@ class PulseService:
             return
         self.playing = not self.playing
         self.state = "playing" if self.playing else "paused"
+        for child in self.additional_services.values():
+            child.playing = self.playing and child.position < len(child.dataset)
+            child.state = "playing" if child.playing else "paused"
+            child.version += 1
         self.version += 1
 
     async def _replay_loop(self):
@@ -222,6 +293,7 @@ class PulseService:
                     self.message = "Сессия завершена · можно перемотать и повторить"
 
     async def live(self, instrument: Instrument):
+        await self.clear_additional()
         async with self._lock:
             await self._stop()
             self.instrument = instrument
@@ -232,6 +304,8 @@ class PulseService:
             self.mode, self.synthetic = "LIVE", False
             self.change_pct = None
             self.current_ms = 0
+            self._reconnected = False
+            self.book_status = "Подключение"
             self.session_id = await asyncio.to_thread(self.db.create_session, instrument.security_id, "LIVE",
                                                      {**asdict(self.config), "instrument": asdict(instrument)
                                                       | {"price_step": str(instrument.price_step)}})

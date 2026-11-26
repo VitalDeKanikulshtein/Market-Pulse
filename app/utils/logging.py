@@ -2,7 +2,9 @@
 import json
 import logging
 import re
+import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 class SafeFormatter(logging.Formatter):
@@ -13,8 +15,14 @@ class SafeFormatter(logging.Formatter):
         message = re.sub(r"(?i)((?:access_token|refreshToken|accessToken|password|connectionToken)=)[^&\s]+",
                          r"\1[REDACTED]", message)
         message = re.sub(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[JWT]", message)
-        return json.dumps({"time": datetime.now(timezone.utc).isoformat(), "level": record.levelname,
-                           "component": record.name, "event": message}, ensure_ascii=False)
+        payload = {"time": datetime.now(timezone.utc).isoformat(), "level": record.levelname,
+                   "component": record.name, "event": message}
+        if record.exc_info and record.exc_info[0]:
+            # Frame names locate UI failures without serializing exception values or account data.
+            payload["error_type"] = record.exc_info[0].__name__
+            payload["frames"] = [{"file": Path(f.filename).name, "line": f.lineno, "function": f.name}
+                                 for f in traceback.extract_tb(record.exc_info[2])]
+        return json.dumps(payload, ensure_ascii=False)
 
 
 def configure_logging() -> None:
