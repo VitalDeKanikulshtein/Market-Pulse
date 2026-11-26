@@ -375,6 +375,14 @@ def register_pages(service):
                 await service.seek(float(event.args) / 100)
                 await refresh(force=True)
             progress = ui.slider(min=0, max=100, value=0, step=0.1).on("change", seek).classes("timeline").mark("replay-slider")
+            progress.props('aria-label="Позиция воспроизведения"').tooltip("Позиция в записи. Перетащите бегунок для перемотки: графики и события пересчитаются до выбранного момента.")
+            with ui.button(icon="help_outline").props('flat round dense aria-label="Как пользоваться демо"').classes("button-ghost"):
+                with ui.menu():
+                    with ui.column().classes("p-4 gap-2").style("max-width:350px"):
+                        ui.label("Навигация по демо").classes("font-semibold")
+                        ui.label("Объём, Частота и Импульс — переходы к эпизодам демосценария, а не переключатели детекторов.")
+                        ui.label("Кнопка перематывает запись за 10 секунд до эпизода и запускает воспроизведение.")
+                        ui.label("Полоса с бегунком показывает позицию в записи. Перетаскивайте его для перемотки; графики и события пересчитываются до выбранного момента.")
             with ui.row().classes("chapter-buttons hide-tablet") as chapters:
                 for second, title in CHAPTERS:
                     async def chapter(s=second):
@@ -383,7 +391,9 @@ def register_pages(service):
                         target = START_MS + (s - 10) * 1000
                         await service.seek((target - service.timestamps[0]) / (service.timestamps[-1] - service.timestamps[0]))
                         service.toggle_play()
-                    ui.button(title, on_click=chapter).props("flat dense no-caps").classes("chapter")
+                    description = {"Объём": "роста объёма торгов", "Частота": "ускорения потока сделок", "Импульс": "ценового импульса"}[title]
+                    ui.button(title, on_click=chapter).props("flat dense no-caps").classes("chapter").tooltip(
+                        f"Перейти к эпизоду {description}: перемотка за 10 секунд до события и запуск демо")
 
         workspace = TerminalWorkspace(service, open_event, clock)
         with ui.row().classes("statusbar"):

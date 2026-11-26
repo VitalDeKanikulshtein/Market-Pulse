@@ -155,3 +155,5 @@
 .dock-workspace .lm_header .lm_title {display:inline-block;line-height:30px!important;vertical-align:top}
 .dock-workspace .lm_header .lm_close_tab {top:7px!important}
 .dock-panel .watch-hint {display:block!important;padding:6px 10px 12px;font-size:11px;line-height:1.5;color:var(--muted)}
+
+.settings-dialog .q-select .q-field__control-container {padding-top:0!important}
