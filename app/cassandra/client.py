@@ -71,14 +71,16 @@ class MarketClient:
                     raise
                 token = await self.auth.token(rejected=token)
 
-    async def find_instruments(self, board: int, name: str) -> list[dict]:
+    async def list_instruments(self, board: int, page: int = 1, page_size: int = 100):
+        """GET /Security/{board}; parameters verified against the supplied Swagger."""
+        if board not in (0, 1, 2) or page < 1 or not 1 <= page_size <= 100:
+            raise ValueError("Некорректная страница каталога")
+        return self._instruments(await self.request("GET", f"/Security/{board}",
+                                 params={"pageNumber": page, "pageSize": page_size, "favorite": 0}), board)
+
+    @staticmethod
+    def _instruments(data, board):
         from .normalizer import normalize_instrument
-        key = (board, name)
-        import time
-        cached = self.cache.get(key)
-        if cached and time.monotonic() - cached[0] < 1800:
-            return cached[1]
-        data = await self.request("GET", f"/Security/find/{board}/{quote(name, safe='')}")
         if isinstance(data, dict):
             data = data.get("data", data)
         if isinstance(data, dict):
@@ -91,6 +93,16 @@ class MarketClient:
                 result.append(normalize_instrument(item, board))
             except (KeyError, ValueError, TypeError, ArithmeticError):
                 continue
+        return result
+
+    async def find_instruments(self, board: int, name: str):
+        key = (board, name)
+        import time
+        cached = self.cache.get(key)
+        if cached and time.monotonic() - cached[0] < 1800:
+            return cached[1]
+        data = await self.request("GET", f"/Security/find/{board}/{quote(name, safe='')}")
+        result = self._instruments(data, board)
         self.cache[key] = (time.monotonic(), result)
         return result
 

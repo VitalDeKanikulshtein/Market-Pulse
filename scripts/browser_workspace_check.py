@@ -35,44 +35,56 @@ async def check(url):
         points = await page.evaluate("getElement(document.querySelector('.chart').id.slice(1)).chart.getOption().series[0].data.length")
         print("Initial charts ready", flush=True)
 
-        widget = page.locator(".grid-stack-item").first
+        widget = page.locator('.dock-panel[data-panel-type="chart"]').first
         before = await widget.bounding_box()
         canvas_before = await widget.locator("canvas").first.bounding_box()
-        handle = await widget.locator(".ui-resizable-se").bounding_box()
-        x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        await page.mouse.move(x - 180, y + 110, steps=20)
-        await page.mouse.up()
-        await page.wait_for_timeout(500)
-        after = await widget.bounding_box()
-        canvas_after = await widget.locator("canvas").first.bounding_box()
-        assert after["width"] < before["width"] and after["height"] > before["height"], (before, after)
-        assert canvas_after["width"] < canvas_before["width"] and canvas_after["height"] > canvas_before["height"]
-        # Drag by its title, then try to resize beyond the right boundary.
-        title = await widget.locator(".panel-title").bounding_box()
-        await page.mouse.move(title["x"] + 20, title["y"] + 6)
-        await page.mouse.down()
-        await page.mouse.move(title["x"] + 235, title["y"] + 60, steps=20)
-        await page.mouse.up()
-        handle = await widget.locator(".ui-resizable-e").bounding_box()
-        await page.mouse.move(handle["x"] + 4, handle["y"] + handle["height"] / 2)
-        await page.mouse.down()
-        await page.mouse.move(1750, handle["y"] + handle["height"] / 2, steps=20)
-        await page.mouse.up()
+        splitter = page.locator('.lm_splitter.lm_horizontal').first
+        box = await splitter.bounding_box()
+        feed = page.locator('.dock-panel[data-panel-type="feed"]')
+        feed_before = await feed.bounding_box()
+        x,y=box['x']+3,box['y']+80
+        await page.mouse.move(x,y);await page.mouse.down()
+        await page.mouse.move(x-140,y,steps=20);await page.mouse.up()
         await page.wait_for_timeout(400)
-        assert await page.evaluate("MarketWorkspace.grid.engine.nodes.every(n=>n.x>=0&&n.x+n.w<=MarketWorkspace.grid.getColumn())")
+        after=await widget.bounding_box();feed_after=await feed.bounding_box()
+        canvas_after=await widget.locator('canvas').first.bounding_box()
+        assert after['width'] < before['width'] and feed_after['width'] > feed_before['width']
+        assert abs((after['width']+feed_after['width'])-(before['width']+feed_before['width'])) < 3
+        assert canvas_after['width'] < canvas_before['width']
+        vertical=await page.locator('.lm_splitter.lm_vertical').first.bounding_box()
+        await page.mouse.move(vertical['x']+80,vertical['y']+3);await page.mouse.down()
+        await page.mouse.move(vertical['x']+80,vertical['y']+63,steps=15);await page.mouse.up()
         await page.get_by_role("button", name="Раскладка", exact=True).click()
-        await page.wait_for_function("MarketWorkspace.grid.opts.disableDrag && MarketWorkspace.grid.opts.disableResize")
+        await page.wait_for_function("MarketWorkspace.root.classList.contains('is-locked')")
+        locked_box=await widget.bounding_box()
+        box=await splitter.bounding_box()
+        await page.mouse.move(box['x']+3,box['y']+80);await page.mouse.down()
+        await page.mouse.move(box['x']-70,box['y']+80,steps=10);await page.mouse.up()
+        assert await widget.bounding_box()==locked_box
         await page.get_by_role("button", name="Закреплено", exact=True).click()
-
-        old_count = await page.locator(".grid-stack-item").count()
-        await widget.locator(".window-close").click()
-        await expect(page.locator(".grid-stack-item")).to_have_count(old_count - 1)
+        # Whole watchlist tile, including price, selects the instrument.
+        await page.locator('.watch-row').filter(has_text='GAZP').locator('.watch-numbers').click()
+        await expect(page.locator('.focus-summary')).to_contain_text('GAZP')
+        # Native docking shows a preview; neighbours remain stationary until drop.
+        source=await page.locator('.lm_tab').filter(has_text='SBER').first.bounding_box()
+        target=page.locator('.dock-panel[data-panel-type="chart"]').nth(1)
+        target_before=await target.bounding_box()
+        await page.mouse.move(source['x']+20,source['y']+12);await page.mouse.down()
+        await page.mouse.move(source['x']+35,source['y']+40,steps=8)
+        await page.wait_for_timeout(200)
+        target_before=await target.bounding_box()
+        await page.mouse.move(target_before['x']+12,target_before['y']+target_before['height']/2,steps=25)
+        await expect(page.locator('.lm_dropTargetIndicator')).to_be_visible()
+        assert await target.bounding_box()==target_before
+        await page.mouse.up();await page.wait_for_timeout(300)
+        assert await page.evaluate("""() => {const r=MarketWorkspace.root.getBoundingClientRect();return [...document.querySelectorAll('.dock-panel')].filter(e=>e.style.display!=='none').every(e=>{const b=e.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1&&b.top>=r.top-1&&b.bottom<=r.bottom+1})}""")
+        old_count=await page.locator('.dock-panel').count()
+        await page.locator('.lm_tab:has(.lm_title:text-is("GAZP"))').locator('.lm_close_tab').click()
+        await expect(page.locator('.dock-panel')).to_have_count(old_count-1)
         await page.get_by_role("button", name="Окно", exact=True).click()
         await page.get_by_text("График", exact=True).click()
-        await expect(page.locator(".grid-stack-item")).to_have_count(old_count)
-        print("Resize, bounds, drag, close/add passed", flush=True)
+        await expect(page.locator('.dock-panel')).to_have_count(old_count)
+        print("Shared edges, docking preview, tile selection and close/add passed",flush=True)
 
         await page.locator(".preset-select").click()
         await page.get_by_role("option", name="4 графика", exact=True).click()
@@ -124,13 +136,13 @@ async def check(url):
         await expect(page.locator(".chart")).to_have_count(10, timeout=60000)
         await page.wait_for_function("localStorage.getItem('marketpulse.panels.v2') !== null")
         restored = await page.evaluate("MarketWorkspace.save()")
-        assert sorted(saved_layout, key=lambda n: n["id"]) == sorted(restored, key=lambda n: n["id"]), (saved_layout, restored)
+        assert saved_layout["root"] == restored["root"], (saved_layout["root"], restored["root"])
 
         await page.get_by_role("button", name="Окно", exact=True).click()
         await page.get_by_text("Стакан", exact=True).click()
         await expect(page.locator(".book-content")).to_be_visible()
         await expect(page.locator(".book-content")).to_contain_text("Нет данных стакана")
-        await page.locator(".watch-row").filter(has=page.get_by_role("button", name="MGNT", exact=True)).locator(".watch-remove").click()
+        await page.locator(".watch-row").filter(has_text="MGNT").locator(".watch-remove").click()
         await expect(page.locator(".watch-row")).to_have_count(9, timeout=20000)
         await expect(page.locator(".chart")).to_have_count(9)
         await page.get_by_role("button", name="Инструмент", exact=True).click()
@@ -162,7 +174,7 @@ async def check(url):
         await page.set_viewport_size({"width": 390, "height": 844})
         await page.wait_for_timeout(700)
         assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile overflow"
-        assert await page.evaluate("MarketWorkspace.grid.getColumn() === 1")
+        assert await page.evaluate("MarketWorkspace.mobile === true")
         await page.screenshot(path=str(WORK / "mobile.png"))
         await page.set_viewport_size({"width": 1600, "height": 1000})
         await page.get_by_role("button", name="История", exact=True).click()
@@ -179,7 +191,7 @@ async def check(url):
         assert not errors, errors
         print(json.dumps({"ok": True, "offline": True, "initial_points": points,
                           "ten_chart_setup_seconds": ten_seconds, "console_errors": errors,
-                          "checks": ["pointer-resize", "canvas-resize", "drag", "bounds", "layout-lock", "close-add",
+                          "checks": ["shared-splitters", "canvas-resize", "docking-preview", "whole-tile-selection", "bounds", "layout-lock", "close-add",
                                      "four-charts", "custom-preset", "ten-streams", "unified-feed", "event-detail", "marker-click", "filters",
                                      "reload-layout", "book-panel", "remove-add-symbol", "live-auth-guard", "mobile",
                                      "history-replay", "analysis-settings"]}, indent=2))

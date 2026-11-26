@@ -40,8 +40,16 @@ def serve(port):
             return httpx.Response(200, json={"accessToken": "x." + claim.rstrip("=") + ".x",
                                              "refreshToken": "regression-fake-refresh"})
         if request.url.path.startswith("/Security/"):
-            return httpx.Response(200, json={"data": [{"securityId": "SBER@TQBR", "decimals": 2,
-                                                       "priceStep": "0.01", "fullName": "Test SBER"}]})
+            def instrument(symbol, name, decimals=2):
+                return {"securityId": symbol, "decimals": decimals, "priceStep": str(10 ** -decimals), "fullName": name}
+            if request.url.path.startswith('/Security/1'):
+                rows=[instrument('10021','Фьючерс SiZ6',4)]
+            elif '/find/' in request.url.path:
+                query=request.url.path.split('/')[-1].casefold()
+                rows=[i for i in [instrument('SBER@TQBR','Test SBER'),instrument('GAZP@TQBR','Газпром')] if query in (i['securityId']+i['fullName']).casefold()]
+            else:
+                rows=[instrument('SBER@TQBR','Test SBER'),instrument('GAZP@TQBR','Газпром')]
+            return httpx.Response(200, json={"data":rows})
         raise AssertionError("Unexpected mock path")
 
     service._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -91,6 +99,7 @@ async def check(port):
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 await page.goto(url)
+                await page.wait_for_function("window.MarketWorkspace?.ready === true", timeout=30000)
                 header = page.locator(".topbar")
                 await header.get_by_role("button", name="Войти", exact=True).click()
                 await page.get_by_label("Email Cassandra", exact=True).fill("test@example.invalid")
@@ -98,6 +107,26 @@ async def check(port):
                 await page.locator(".q-dialog").get_by_role("button", name="Войти", exact=True).click()
                 await expect(header.get_by_role("button", name="Аккаунт", exact=True)).to_be_visible()
                 await page.get_by_role("button", name="LIVE", exact=True).click()
+                await expect(page.locator('.catalog-table tbody tr')).to_have_count(2)
+                await page.locator('.catalog-table tbody tr').first.get_by_role('button',name='Избранное',exact=True).click()
+                await page.locator('.catalog-tabs').get_by_role('button',name='Избранное',exact=True).click()
+                await expect(page.locator('.catalog-table tbody tr')).to_have_count(1)
+                await page.locator('.catalog-table tbody tr').first.click()
+                await expect(page.locator('.catalog-selection')).to_contain_text('Выбрано: 1')
+                await page.locator('.catalog-tabs').get_by_role('button',name='Все',exact=True).click()
+                await page.get_by_label('Поиск инструментов',exact=True).fill('GAZP')
+                await expect(page.locator('.catalog-table tbody tr')).to_have_count(1)
+                await expect(page.locator('.catalog-table tbody tr').first).to_contain_text('GAZP')
+                await page.locator('.catalog-table tbody tr').first.click()
+                await expect(page.locator('.catalog-selection')).to_contain_text('Выбрано: 2')
+                await page.locator('.catalog-table tbody tr').first.click()
+                await page.get_by_label('Поиск инструментов',exact=True).fill('')
+                await page.get_by_role('button',name='Фьючерсы MOEX',exact=True).click()
+                await expect(page.locator('.catalog-table tbody tr').first).to_contain_text('10021')
+                await expect(page.locator('.catalog-selection')).to_contain_text('SBER')
+                await page.get_by_role('button',name='Акции MOEX',exact=True).click()
+                await expect(page.locator('.catalog-table tbody tr')).to_have_count(2)
+                await page.screenshot(path=str(WORK/'catalog.png'))
                 await page.get_by_role("button", name="Подключить LIVE", exact=True).click()
                 for _ in range(2):
                     await page.reload()
@@ -114,7 +143,7 @@ async def check(port):
                 await browser.close()
                 print(json.dumps({"ok": True, "reloads": 2, "login_calls": 1,
                                   "account_restored": True, "live_mode_retained": True,
-                                  "backend": "mock", "production_connection_untouched": True}))
+                                  "backend": "mock", "catalog": ["browse-without-typing", "search", "boards", "favorites", "multi-selection"], "production_connection_untouched": True}))
     finally:
         process.terminate()
         try:

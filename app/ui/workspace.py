@@ -1,4 +1,4 @@
-"""Trading workspace: GridStack manages geometry; this module manages panel contents."""
+"""Trading workspace: Golden Layout manages shared splitters; this module manages panel contents."""
 import json
 from uuid import uuid4
 
@@ -43,9 +43,12 @@ class TerminalWorkspace:
                     self.focus_price = ui.label().classes("focus-price")
                     self.focus_metrics = ui.label().classes("muted text-xs")
             with ui.column().classes("workspace-main"):
-                self.grid = ui.element("div").classes("grid-stack").mark("workspace-grid")
+                with ui.element("div").classes("dock-workspace").mark("workspace-grid") as self.grid:
+                    self.dock_host = ui.element("div").classes("dock-layout")
+                    self.panels_host = ui.element("div").classes("dock-panels")
                 self.empty = ui.label("Добавьте окно через меню «Окно»").classes("workspace-empty")
                 self.empty.set_visibility(False)
+        ui.on("dock_closed", lambda e: self.close_panel(e.args["id"]))
 
     def workers(self):
         return self.service.tracked_services()
@@ -59,7 +62,7 @@ class TerminalWorkspace:
 
     async def start(self):
         saved = await ui.run_javascript("MarketWorkspace.read('marketpulse.panels.v2',null)", timeout=10)
-        layout = await ui.run_javascript("MarketWorkspace.read('marketpulse.layout.v2',null)", timeout=10)
+        layout = await ui.run_javascript("MarketWorkspace.read('marketpulse.dock.v3',null)", timeout=10)
         presets = await ui.run_javascript("MarketWorkspace.read('marketpulse.presets.v2',{})", timeout=10)
         self.custom_presets = presets if isinstance(presets, dict) else {}
         if isinstance(saved, dict):
@@ -106,12 +109,12 @@ class TerminalWorkspace:
 
     async def rebuild(self, layout=None):
         with self.grid:
-            # Detach GridStack's nodes before Vue deletes the content it owns.
+            # Release virtual bindings before NiceGUI deletes panel contents.
             if self.widgets:
-                await ui.run_javascript("MarketWorkspace.grid.removeAll(false); true", timeout=10)
-            self.grid.clear()
+                await ui.run_javascript("MarketWorkspace.clear()", timeout=10)
+            self.panels_host.clear()
             self.widgets.clear()
-            with self.grid:
+            with self.panels_host:
                 for spec in self.specs:
                     self.build_panel(spec)
             await ui.run_javascript(f"MarketWorkspace.sync({json.dumps(layout)})", timeout=10)
@@ -123,27 +126,10 @@ class TerminalWorkspace:
 
     def build_panel(self, spec):
         kind, panel_id = spec["type"], spec["id"]
-        width, height = (8, 6) if kind == "chart" else (4, 5)
-        min_height = 4 if kind == "chart" else 3
-        with ui.element("div").classes("grid-stack-item").props(
-                f'gs-id="{panel_id}" gs-w="{width}" gs-h="{height}" gs-min-w="3" gs-min-h="{min_height}"') as item:
-            with ui.column().classes("grid-stack-item-content window"):
+        with ui.element("div").classes("dock-panel").props(f'data-panel-id="{panel_id}" data-panel-type="{kind}"') as item:
+            with ui.column().classes("window"):
                 with ui.row().classes("panel-drag"):
-                    ui.icon("drag_indicator", size="16px").classes("drag-icon")
                     title = ui.label(PANEL_TYPES[kind]).classes("panel-title")
-                    ui.space()
-                    async def maximize(pid=panel_id):
-                        await ui.run_javascript("""(() => {
-                          const g=MarketWorkspace.grid;
-                          const n=g.engine.nodes.find(n=>n.id===""" + json.dumps(panel_id) + """);
-                          if(!n)return;
-                          if(n._previous){g.update(n.el,n._previous);delete n._previous;}
-                          else {n._previous={x:n.x,y:n.y,w:n.w,h:n.h};g.update(n.el,{x:0,w:g.getColumn(),h:10});}
-                          window.dispatchEvent(new Event('resize'));
-                        })()""")
-                    ui.button(icon="crop_square", on_click=maximize).props("flat dense round size=xs").classes("no-drag").tooltip("Развернуть / восстановить")
-                    ui.button(icon="close", on_click=lambda _, pid=panel_id: self.close_panel(pid)).props(
-                        "flat dense round size=xs").classes("window-close no-drag").tooltip("Закрыть окно")
                 widget = {"item": item, "spec": spec, "title": title, "version": None, "engine": None}
                 self.widgets[panel_id] = widget
                 if kind == "chart":
@@ -199,14 +185,14 @@ class TerminalWorkspace:
         security = security or self.focused().instrument.security_id
         existing = next((p for p in self.specs if p["type"] == kind and (kind != "chart" or p["security"] == security)), None)
         if existing:
-            await ui.run_javascript(f"document.querySelector('[gs-id=\"{existing['id']}\"]')?.scrollIntoView({{block:'nearest',behavior:'smooth'}})", timeout=10)
+            await ui.run_javascript(f"MarketWorkspace.focus({json.dumps(existing['id'])})", timeout=10)
             return
         if len(self.specs) >= 20:
             ui.notify("Максимум 20 окон. Закройте лишние.", type="warning")
             return
         spec = {"id": "p" + uuid4().hex[:10], "type": kind, "security": security}
         self.specs.append(spec)
-        with self.grid:
+        with self.panels_host:
             self.build_panel(spec)
         await ui.run_javascript("MarketWorkspace.sync()", timeout=10)
         await ui.run_javascript(f"MarketWorkspace.locked({json.dumps(self.locked)})", timeout=10)
@@ -255,25 +241,11 @@ class TerminalWorkspace:
             if self.service.mode == "DEMO":
                 await self.service.set_additional_instruments(DEFAULT_SYMBOLS[:count])
             symbols = list(self.workers())[:count]
-            self.specs, layout = [], []
-            def panel(kind, symbol, x, y, w, h):
-                pid = "p" + uuid4().hex[:10]
-                self.specs.append({"id": pid, "type": kind, "security": symbol})
-                layout.append({"id": pid, "x": x, "y": y, "w": w, "h": h})
+            self.specs = [{"id": "p" + uuid4().hex[:10], "type": "chart", "security": symbol} for symbol in symbols]
+            self.specs.append({"id": "p" + uuid4().hex[:10], "type": "feed", "security": symbols[0]})
             if name == "overview":
-                panel("chart", symbols[0], 0, 0, 8, 7)
-                panel("feed", symbols[0], 8, 0, 4, 11)
-                panel("chart" if len(symbols) > 1 else "book", symbols[-1], 0, 7, 4, 4)
-                panel("activity", symbols[0], 4, 7, 4, 4)
-            else:
-                columns, height = (2, 5) if name == "four" else (4, 4)
-                width = 12 // columns
-                for i, symbol in enumerate(symbols):
-                    panel("chart", symbol, (i % columns) * width, (i // columns) * height, width, height)
-                remainder = len(symbols) % columns
-                panel("feed", symbols[0], remainder * width, (len(symbols) // columns) * height,
-                      (columns - remainder) * width if remainder else 12, 4)
-            await self.rebuild(layout)
+                self.specs.append({"id": "p" + uuid4().hex[:10], "type": "activity", "security": symbols[0]})
+            await self.rebuild()
             if self.service.mode == "LIVE" and len(symbols) < count:
                 ui.notify("Для дополнительных графиков добавьте инструменты через «+ Инструмент»")
         finally:
@@ -358,13 +330,13 @@ class TerminalWorkspace:
                 ui.label("ИНСТРУМЕНТ")
                 ui.label("ЦЕНА / СОБЫТИЯ")
             for symbol, worker in self.workers().items():
-                with ui.row().classes("watch-row") as row:
-                    ui.button(symbol.split("@")[0], on_click=lambda _, s=symbol: self.focus_symbol(s)).props("flat dense no-caps").classes("watch-symbol")
+                with ui.row().classes("watch-row").on("click", lambda _, s=symbol: self.focus_symbol(s)) as row:
+                    ui.label(symbol.split("@")[0]).classes("watch-symbol")
                     with ui.column().classes("watch-numbers"):
                         price = ui.label("—")
                         info = ui.label().classes("watch-info")
-                    ui.button(icon="close", on_click=lambda _, s=symbol: self.remove_symbol(s)).props(
-                        "flat dense round size=xs").classes("watch-remove").set_enabled(symbol != self.service.instrument.security_id)
+                    ui.button(icon="close").props("flat dense round size=xs").classes("watch-remove").on(
+                        "click", lambda _, s=symbol: self.remove_symbol(s), js_handler="e => {e.stopPropagation(); emit(e);}").set_enabled(symbol != self.service.instrument.security_id)
                     self.watch_rows[symbol] = (row, price, info)
         self.watch_count.set_text(f"{len(self.watch_rows)} / 16")
         options = {"all": "Все инструменты", **{s: s.split("@")[0] for s in self.workers()}}

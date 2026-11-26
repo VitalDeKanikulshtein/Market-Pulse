@@ -9,6 +9,7 @@ from nicegui import app, ui
 from app.models import TITLES
 from app.replay.demo import CHAPTERS, INSTRUMENTS, START_MS
 from app.ui.workspace import PANEL_TYPES, TerminalWorkspace
+from app.ui.instrument_picker import InstrumentPicker
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 
@@ -27,8 +28,8 @@ def register_pages(service):
     @ui.page("/")
     async def dashboard():
         ui.add_css(Path(__file__).with_name("styles.css").read_text(encoding="utf8"))
-        ui.add_head_html('<link rel="stylesheet" href="/workspace-assets/gridstack/gridstack.min.css">'
-                         '<script src="/workspace-assets/gridstack/gridstack-all.js"></script>')
+        ui.add_head_html('<link rel="stylesheet" href="/workspace-assets/golden-layout/goldenlayout-base.css"><link rel="stylesheet" href="/workspace-assets/golden-layout/goldenlayout-dark-theme.css">'
+                         '<script src="/workspace-assets/golden-layout/golden-layout.js"></script>')
         ui.add_head_html('<script>' + Path(__file__).with_name('workspace.js').read_text(encoding='utf8') + '</script>')
         ui.colors(primary="#b6ef66", secondary="#6ca8ff", positive="#b6ef66", dark="#121923")
         seen = {"account": None}
@@ -64,7 +65,7 @@ def register_pages(service):
         async def save_preferences():
             value = {"window": service.config.windows[0], "sensitivity": service.config.sensitivity}
             # JSON is passed as a JS literal, never interpolated into a shell command.
-            await ui.run_javascript(f"localStorage.setItem('marketpulse.settings',JSON.stringify({json.dumps(value)}))")
+            await ui.run_javascript(f"localStorage.setItem('marketpulse.settings',JSON.stringify({json.dumps(value)}))", timeout=10)
 
         async def apply_settings():
             try:
@@ -114,7 +115,6 @@ def register_pages(service):
             history_list = ui.column().classes("w-full gap-4 max-h-96 overflow-auto")
             ui.button("Закрыть", on_click=history_dialog.close).props("flat").classes("button-ghost self-end")
 
-        live_choices = {}
         live_state = {"adding": False}
         login_state = {"open_live_after": False}
 
@@ -141,8 +141,7 @@ def register_pages(service):
             if not service.auth.has_credentials:
                 authorization_dialog.open()
                 return
-            live_dialog.open()
-            await search_live()
+            await live_picker.open(False)
 
         def login_for_live():
             authorization_dialog.close()
@@ -160,15 +159,12 @@ def register_pages(service):
 
         async def login_live():
             login_button.disable()
-            live_choices.clear()
-            live_instrument.set_options({}, value=[])
             try:
                 await service.login(login_email.value, login_password.value)
                 await refresh(force=True)
                 login_dialog.close()
                 if login_state["open_live_after"]:
-                    live_dialog.open()
-                    await search_live()
+                    await live_picker.open(live_state["adding"])
             except Exception as error:
                 from app.cassandra.client import CassandraError
                 if isinstance(error, CassandraError):
@@ -179,44 +175,19 @@ def register_pages(service):
                 login_password.set_value("")
                 login_button.enable()
 
-        async def search_live():
-            live_message.set_text("Запрашиваем характеристики инструмента…")
-            try:
-                instruments = await service.market.find_instruments(int(board_select.value), query_input.value.strip())
-                live_choices.clear()
-                live_choices.update({i.security_id: i for i in instruments})
-                live_instrument.options = {i.security_id: f"{i.security_id} · {i.name}" for i in instruments}
-                live_instrument.value = [instruments[0].security_id] if instruments else []
-                live_instrument.update()
-                live_message.set_text(f"Найдено: {len(instruments)}. Характеристики получены из Security API.")
-            except Exception as error:
-                from app.cassandra.client import CassandraError
-                live_message.set_text(str(error) if isinstance(error, CassandraError) else "Поиск недоступен; проверьте сеть и .env")
-
-        async def connect_live():
-            instruments = [live_choices[s] for s in (live_instrument.value or []) if s in live_choices]
-            if not instruments:
-                live_message.set_text("Сначала найдите и выберите инструменты из справочника Cassandra")
-                return
-            connect_button.disable()
-            try:
-                if live_state["adding"] and service.mode == "LIVE":
-                    existing = [w.instrument for w in service.additional_services.values()]
-                    await service.set_additional_instruments(existing + instruments)
-                    for instrument in instruments:
-                        await workspace.add_panel("chart", instrument.security_id)
-                else:
-                    await service.live(instruments[0])
-                    await service.set_additional_instruments(instruments[1:])
-                    await source_changed()
-                await workspace.remember()
-                live_dialog.close()
-            except ValueError as error:
-                live_message.set_text(str(error))
-            except Exception:
-                live_message.set_text("Не удалось подключить инструменты. Проверьте соединение.")
-            finally:
-                connect_button.enable()
+        async def connect_live(instruments, adding):
+            if adding and service.mode == "LIVE":
+                existing = [w.instrument for w in service.additional_services.values()]
+                await service.set_additional_instruments(existing + instruments)
+                for instrument in instruments:
+                    await workspace.add_panel("chart", instrument.security_id)
+            else:
+                await service.live(instruments[0])
+                await service.set_additional_instruments(instruments[1:])
+                await source_changed()
+                for instrument in instruments[1:]:
+                    await workspace.add_panel("chart", instrument.security_id)
+            await workspace.remember()
 
         with ui.dialog() as login_dialog, ui.column().classes("dialog-card"):
             ui.label("Вход в Cassandra").classes("dialog-title")
@@ -243,25 +214,14 @@ def register_pages(service):
                 ui.button("Отмена", on_click=authorization_dialog.close).props("flat").classes("button-ghost")
                 ui.button("Перейти ко входу", on_click=login_for_live).classes("button-main")
 
-        with ui.dialog() as live_dialog, ui.column().classes("dialog-card"):
-            ui.label("Инструменты LIVE").classes("dialog-title")
-            board_select = ui.select({0: "Акции MOEX", 1: "Фьючерсы FORTS", 2: "Валюта MOEX"},
-                                     value=0, label="Площадка").props("outlined").classes("w-full")
-            query_input = ui.input("Тикер / название", value="SBER").props("outlined").classes("w-full")
-            ui.button("Найти в Cassandra", on_click=search_live).classes("button-ghost")
-            live_instrument = ui.select({}, value=[], multiple=True, label="Инструменты · точность из API").props("outlined").classes("w-full")
-            live_instrument.props("use-chips options-dense")
-            live_message = ui.label("Для фьючерсов используйте поиск по названию; подписка пойдёт по числовому ID.").classes("dialog-body")
-            with ui.row().classes("w-full justify-end"):
-                ui.button("Отмена", on_click=live_dialog.close).props("flat").classes("button-ghost")
-                connect_button = ui.button("Подключить LIVE", on_click=connect_live).classes("button-main")
+        live_picker = InstrumentPicker(service, connect_live)
 
         async def source_changed():
             workspace.focus = service.instrument.security_id
             workspace.specs = workspace.validate_specs(workspace.specs)
             if not any(p["type"] == "chart" for p in workspace.specs):
                 workspace.specs.insert(0, {"id": "primary", "type": "chart", "security": service.instrument.security_id})
-            layout = await ui.run_javascript("MarketWorkspace.save()")
+            layout = await ui.run_javascript("MarketWorkspace.save()", timeout=10)
             await workspace.rebuild(layout)
             await refresh(force=True)
 
@@ -277,8 +237,7 @@ def register_pages(service):
                 if not service.auth.has_credentials:
                     authorization_dialog.open()
                 else:
-                    live_dialog.open()
-                    await search_live()
+                    await live_picker.open(live_state["adding"])
             else:
                 ui.notify("В записи доступен один инструмент. Переключитесь в DEMO или LIVE.", type="warning")
 
@@ -288,7 +247,7 @@ def register_pages(service):
                 previous = set(service.tracked_services())
                 await service.set_additional_instruments(demo_select.value or [])
                 workspace.specs = workspace.validate_specs(workspace.specs)
-                layout = await ui.run_javascript("MarketWorkspace.save()")
+                layout = await ui.run_javascript("MarketWorkspace.save()", timeout=10)
                 await workspace.rebuild(layout)
                 for symbol in set(service.tracked_services()) - previous:
                     await workspace.add_panel("chart", symbol)
@@ -316,7 +275,7 @@ def register_pages(service):
             await source_changed()
 
         async def apply_preset(event):
-            if not workspace.started or not event.value:
+            if not workspace.started or not event.value or event.value == "layout_menu":
                 return
             preset_select.disable()
             layout_loading.set_visibility(True)
@@ -330,7 +289,7 @@ def register_pages(service):
 
         async def save_layout():
             await workspace.save_preset(preset_name.value or "Моя раскладка")
-            preset_select.set_options({"overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
+            preset_select.set_options({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
                                        **{s: s for s in workspace.custom_presets}})
             preset_dialog.close()
             ui.notify("Раскладка сохранена", type="positive")
@@ -344,7 +303,7 @@ def register_pages(service):
 
         async def lock_layout():
             workspace.locked = not workspace.locked
-            await ui.run_javascript(f"MarketWorkspace.locked({json.dumps(workspace.locked)})")
+            await ui.run_javascript(f"MarketWorkspace.locked({json.dumps(workspace.locked)})", timeout=10)
             lock_button.props("icon=lock" if workspace.locked else "icon=lock_open")
             lock_button.set_text("Закреплено" if workspace.locked else "Раскладка")
             await workspace.remember()
@@ -367,8 +326,8 @@ def register_pages(service):
                     with ui.menu():
                         for kind, label in PANEL_TYPES.items():
                             ui.menu_item(label, on_click=lambda _, k=kind: workspace.add_panel(k))
-                preset_select = ui.select({"overview": "Обзор", "four": "4 графика", "ten": "10 инструментов"},
-                                           value=None, label="Раскладки", on_change=apply_preset).props("dense outlined options-dense").classes("preset-select")
+                preset_select = ui.select({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов"},
+                                           value="layout_menu", on_change=apply_preset).props("dense outlined options-dense").classes("preset-select")
                 ui.button(icon="save", on_click=preset_dialog.open).props('flat dense round aria-label="Сохранить раскладку"').tooltip("Сохранить раскладку")
                 lock_button = ui.button("Раскладка", icon="lock_open", on_click=lock_layout).props("flat dense no-caps").classes("layout-lock hide-mobile")
                 with ui.row().classes("items-center gap-2 hide-mobile") as layout_loading:
@@ -403,7 +362,7 @@ def register_pages(service):
         with ui.row().classes("statusbar"):
             footer_state = ui.label()
             ui.space()
-            ui.label("Перемещение — за заголовок · размер — за край или угол").classes("hide-mobile")
+            ui.label("Размер — за общий разделитель · перенос — за вкладку").classes("hide-mobile")
             ui.label("МСК").classes("time-zone")
 
         async def refresh(force=False):
@@ -443,9 +402,9 @@ def register_pages(service):
                 await workspace.start()
                 lock_button.props("icon=lock" if workspace.locked else "icon=lock_open")
                 lock_button.set_text("Закреплено" if workspace.locked else "Раскладка")
-                preset_select.set_options({"overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
+                preset_select.set_options({"layout_menu": "Раскладки", "overview": "Обзор", "four": "4 графика", "ten": "10 инструментов",
                                            **{s: s for s in workspace.custom_presets}})
-                value = await ui.run_javascript("JSON.parse(localStorage.getItem('marketpulse.settings')||'{}')")
+                value = await ui.run_javascript("JSON.parse(localStorage.getItem('marketpulse.settings')||'{}')", timeout=10)
                 if isinstance(value, dict) and value.get("window") in (10, 30, 60) and value.get("sensitivity") in ("quiet", "balanced", "sensitive"):
                     window_select.set_value(value["window"])
                     sensitivity_select.set_value(value["sensitivity"])

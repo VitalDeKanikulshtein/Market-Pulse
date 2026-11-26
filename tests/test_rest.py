@@ -139,3 +139,22 @@ async def test_temporary_refresh_failure_keeps_account_session(monkeypatch):
             await auth.token()
         assert auth.has_session and auth._refresh == "valid-refresh"
 
+
+async def test_catalog_uses_documented_pagination_and_preserves_instrument_metadata():
+    seen = []
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"data": {"items": [None, {"securityId": "10021", "decimals": 4,
+            "priceStep": "0.0025", "shortName": "SiZ6", "fullName": "Доллар / рубль"}]}})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        auth = TokenManager(Settings(_env_file=None, access_token=SecretStr(jwt(time.time() + 1800))), client)
+        api = MarketClient("https://test", auth, client)
+        rows = await api.list_instruments(1, page=2)
+        assert len(rows) == 1 and rows[0].security_id == "10021" and rows[0].decimals == 4
+        assert str(rows[0].price_step) == "0.0025" and rows[0].board == 1
+        assert seen[0].url.path == "/Security/1"
+        assert dict(seen[0].url.params) == {"pageNumber": "2", "pageSize": "100", "favorite": "0"}
+        with pytest.raises(ValueError):
+            await api.list_instruments(1, page=0)
+        assert len(seen) == 1
+
