@@ -96,3 +96,49 @@
  .theme-choice {width:100%;height:90px}
  .theme-choices {gap:10px}
 }
+
+/* All built-in and custom palettes share these semantic surfaces. */
+:root[data-preset] body {background:var(--bg);color:var(--text)}
+:root[data-preset] .topbar,:root[data-preset] .replay,:root[data-preset] .watchlist {background:var(--surface)}
+:root[data-preset] .dock-panel>.window,:root[data-preset] .settings-dialog,:root[data-preset] .dialog-card,:root[data-preset] .instrument-dialog {background:var(--panel)!important;color:var(--text);border-color:var(--edge)}
+:root[data-preset] .dock-workspace .lm_header,:root[data-preset] .dock-workspace .lm_tab {background:var(--header);color:var(--muted);border-color:var(--edge)}
+:root[data-preset] .dock-workspace .lm_tab.lm_active {background:var(--selected);color:var(--text);box-shadow:inset 0 -2px var(--lime)}
+:root[data-preset] .dock-workspace .lm_content {background:var(--panel);border-color:var(--edge)}
+:root[data-preset] .dock-workspace .lm_splitter {background:var(--edge)}
+:root[data-preset] .dock-workspace .lm_splitter:hover {background:var(--lime)}
+:root[data-preset] .watch-row.selected,:root[data-preset] .catalog-table .catalog-chosen {background:var(--selected)!important}
+:root[data-preset] .catalog-table {background:var(--panel)!important;color:var(--text)}
+:root[data-preset] .catalog-table thead tr th {background:var(--header);color:var(--text)}
+:root[data-preset] .q-menu,:root[data-preset] .metric-box {background:var(--header)!important;color:var(--text)}
+:root[data-preset] .dialog-body,:root[data-preset] .event-copy {color:var(--muted)}
+.settings-dialog {width:980px;height:720px}
+.theme-choices {gap:12px}
+.theme-choice {width:150px;height:94px}
+.theme-choice .q-btn__content {color:inherit!important;font-size:13px;padding-bottom:8px}
+.color-fields {width:100%;gap:12px}
+.palette-input {width:calc(50% - 6px)}
+.custom-colors .q-expansion-item__content {padding:12px 0;display:flex;flex-direction:column;gap:16px}
+.brand-group>.eyebrow {transform:translateY(2px)}
+.terminal-body {grid-template-columns:minmax(0,1fr)!important}
+.dock-panel .watchlist {width:100%;min-width:0;flex:1;border-right:0;overflow:auto;background:var(--panel)}
+.dock-panel .watch-head {gap:6px;padding:8px 10px;min-height:40px}
+.dock-panel .watch-columns {padding:6px 9px;font-size:8px}
+.dock-panel .watch-symbol {min-width:55px}
+.dock-panel .watch-row {padding-left:6px}
+.dock-panel .watch-row.selected {padding-left:4px}
+.dock-panel .focus-summary {margin-top:auto}
+.event {border-radius:5px}
+.event-kind {font-weight:700;letter-spacing:.1px}
+.event-score {min-width:30px;text-align:center;border-radius:5px;padding:3px 6px;font-size:12px}
+@media(max-width:700px){
+ .theme-choice{width:calc(50% - 6px);height:85px}.palette-input{width:100%}
+ .dock-panel .watchlist{height:100%;overflow:auto}.dock-panel .watch-head,.dock-panel .watch-columns{display:flex!important}
+ .dock-panel .watch-rows{flex-direction:column;width:100%;max-width:100%;gap:0}
+ .dock-panel .watch-row{width:100%;min-width:0;border-right:0;min-height:40px}
+ .dock-panel .watch-remove{display:flex!important}.dock-panel .watch-status{display:block!important}
+}
+
+:root[data-preset] .button-main,:root[data-preset] .mode-switch .mode-option[aria-pressed="true"] {background:var(--lime)!important;color:var(--on-accent)!important}
+:root[data-preset] .button-main .q-btn__content,:root[data-preset] .mode-switch .mode-option[aria-pressed="true"] .q-btn__content,:root[data-preset] .q-btn.bg-primary .q-btn__content {color:var(--on-accent)!important}
+:root[data-preset] .eyebrow,:root[data-preset] .control-caption,:root[data-preset] .replay-time,:root[data-preset] .chart-state,:root[data-preset] .event-time,:root[data-preset] .watch-columns,:root[data-preset] .statusbar {color:var(--muted)!important}
+:root[data-preset] .lm_controls .lm_maximise:before,:root[data-preset] .lm_tab .lm_close_tab:before {color:var(--muted)}

@@ -46,15 +46,17 @@ window.MarketWorkspace = {
   automatic() {
     const els=this.elements();
     if(this.mobile) return {type:'column',content:els.map(e=>this.component(e))};
-    const charts=els.filter(e=>e.dataset.panelType==='chart'), tools=els.filter(e=>e.dataset.panelType!=='chart');
+    const watch=els.find(e=>e.dataset.panelType==='watchlist');
+    const charts=els.filter(e=>e.dataset.panelType==='chart'), tools=els.filter(e=>!['chart','watchlist'].includes(e.dataset.panelType));
     const cols=charts.length<=2?1:charts.length<=4?2:charts.length<=9?3:4;
     const rows=[];
-    for(let i=0;i<charts.length;i+=Math.max(cols,1)) rows.push({type:'row',content:charts.slice(i,i+cols).map(e=>this.component(e))});
-    const plot=rows.length===1?rows[0]:{type:'column',content:rows};
-    if(!charts.length) return {type:'row',content:tools.map(e=>this.component(e))};
-    if(!tools.length) return plot;
-    plot.width=73;
-    return {type:'row',content:[plot,{type:'column',width:27,content:tools.map(e=>({...this.component(e),height:tools.length===2?(e.dataset.panelType==='feed'?70:30):100/tools.length}))}]};
+    for(let i=0;i<charts.length;i+=Math.max(cols,1))rows.push({type:'row',content:charts.slice(i,i+cols).map(e=>this.component(e))});
+    const center=rows.length===1?rows[0]:{type:'column',content:rows};
+    const content=[];
+    if(watch)content.push({...this.component(watch),width:16});
+    if(charts.length)content.push({...center,width:tools.length?60:84});
+    if(tools.length)content.push({type:'column',width:charts.length?24:84,content:tools.map(e=>({...this.component(e),height:tools.length===2?(e.dataset.panelType==='feed'?70:30):100/tools.length}))});
+    return {type:'row',content};
   },
   prune(node, ids) {
     if (!node) return null;

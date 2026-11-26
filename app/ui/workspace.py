@@ -8,7 +8,7 @@ from app.models import TITLES
 from app.replay.demo import INSTRUMENTS
 from app.ui.charts import chart_options, event_colors, style_options
 
-PANEL_TYPES = {"chart": "График", "feed": "Лента аномалий", "activity": "Детекторы", "book": "Стакан"}
+PANEL_TYPES = {"chart": "График", "feed": "Лента аномалий", "activity": "Детекторы", "book": "Стакан", "watchlist": "Обзор рынка"}
 DEFAULT_SYMBOLS = ["SBER@TQBR", "GAZP@TQBR", "LKOH@TQBR", "GMKN@TQBR", "ROSN@TQBR",
                    "NVTK@TQBR", "TATN@TQBR", "MGNT@TQBR", "MOEX@TQBR", "CHMF@TQBR"]
 
@@ -30,19 +30,10 @@ class TerminalWorkspace:
         self.custom_presets = {}
         self.locked = False
         self.theme = "dark"
+        self.watch_container = None
+        self.event_overrides = {}
+        self.palette = {}
         with ui.row().classes("terminal-body"):
-            with ui.column().classes("watchlist"):
-                with ui.row().classes("watch-head"):
-                    ui.label("ОБЗОР РЫНКА").classes("eyebrow")
-                    self.watch_count = ui.label("1 / 16").classes("muted text-xs")
-                self.watch_container = ui.column().classes("watch-rows")
-                self.watch_status = ui.label().classes("watch-status")
-                ui.label("Выберите тикер, чтобы открыть график").classes("watch-hint")
-                with ui.column().classes("focus-summary"):
-                    self.focus_title = ui.label().classes("font-semibold")
-                    self.focus_name = ui.label().classes("muted text-xs")
-                    self.focus_price = ui.label().classes("focus-price")
-                    self.focus_metrics = ui.label().classes("muted text-xs")
             with ui.column().classes("workspace-main"):
                 with ui.element("div").classes("dock-workspace").mark("workspace-grid") as self.grid:
                     self.dock_host = ui.element("div").classes("dock-layout")
@@ -51,13 +42,15 @@ class TerminalWorkspace:
                 self.empty.set_visibility(False)
         ui.on("dock_closed", lambda e: self.close_panel(e.args["id"]))
 
-    async def set_theme(self, theme):
+    async def set_theme(self, theme, colors=None, event_overrides=None):
         self.theme = theme
+        self.palette = colors or {}
+        self.event_overrides = event_overrides or event_colors(theme)
         if not self.started:
             return
         for widget in self.widgets.values():
             if "chart" in widget:
-                widget["chart"].run_chart_method("setOption", style_options(theme))
+                widget["chart"].run_chart_method("setOption", style_options(theme, self.palette))
             if "feed" in widget:
                 widget["feed"].clear()
                 widget["event_cards"] = {}
@@ -69,10 +62,10 @@ class TerminalWorkspace:
         return self.service.tracked_services()
 
     def focused(self):
-        return self.workers().get(self.focus, self.service)
+        return self.workers().get(self.focus) or next(iter(self.workers().values()), self.service)
 
     async def remember(self):
-        payload = {"panels": self.specs, "symbols": list(self.workers()), "filters": self.filters, "locked": self.locked}
+        payload = {"panels": self.specs, "symbols": list(self.workers()), "filters": self.filters, "locked": self.locked, "workspace_version": 4}
         await ui.run_javascript(f"localStorage.setItem('marketpulse.panels.v2',JSON.stringify({json.dumps(payload)}))", timeout=10)
 
     async def start(self):
@@ -85,8 +78,10 @@ class TerminalWorkspace:
             symbols = saved.get("symbols", [])
             if self.service.mode == "DEMO" and isinstance(symbols, list):
                 # Restoring a layout must never replace an active LIVE connection or its credentials.
-                await self.service.set_additional_instruments([s for s in symbols[:16] if s in INSTRUMENTS])
+                await self.service.restore_demo_instruments([s for s in symbols[:16] if s in INSTRUMENTS])
             self.specs = self.validate_specs(saved.get("panels", []))
+            if saved.get("workspace_version") != 4:
+                self.specs.append({"id": "marketwatch", "type": "watchlist", "security": self.service.instrument.security_id})
             raw_filters = saved.get("filters", {})
             if isinstance(raw_filters, dict):
                 self.filters.update({k: v for k, v in raw_filters.items() if k in self.filters})
@@ -129,6 +124,8 @@ class TerminalWorkspace:
                 await ui.run_javascript("MarketWorkspace.clear()", timeout=10)
             self.panels_host.clear()
             self.widgets.clear()
+            self.watch_rows.clear()
+            self.watch_container = None
             with self.panels_host:
                 for spec in self.specs:
                     self.build_panel(spec)
@@ -160,7 +157,20 @@ class TerminalWorkspace:
                             found = next((e for e in worker.engine.events if e.id == data["event_id"]), None) if worker else None
                             if found:
                                 await self.open_event(found)
-                    widget["chart"] = ui.echart(chart_options([], [], self.theme), on_point_click=click).classes("chart")
+                    widget["chart"] = ui.echart(chart_options([], [], self.theme, self.palette, self.event_overrides), on_point_click=click).classes("chart")
+                elif kind == "watchlist":
+                    with ui.column().classes("watchlist"):
+                        with ui.row().classes("watch-head"):
+                            ui.label("ИНСТРУМЕНТЫ").classes("eyebrow")
+                            self.watch_count = ui.label().classes("muted text-xs")
+                            ui.button(icon="playlist_remove", on_click=self.clear_symbols).props('flat dense round aria-label="Убрать все инструменты"').tooltip("Убрать все инструменты")
+                        self.watch_container = ui.column().classes("watch-rows")
+                        self.watch_status = ui.label().classes("watch-status")
+                        with ui.column().classes("focus-summary"):
+                            self.focus_title = ui.label().classes("font-semibold")
+                            self.focus_name = ui.label().classes("muted text-xs")
+                            self.focus_price = ui.label().classes("focus-price")
+                            self.focus_metrics = ui.label().classes("muted text-xs")
                 elif kind == "feed":
                     async def update(key, value):
                         self.filters[key] = value
@@ -189,13 +199,20 @@ class TerminalWorkspace:
             if panel_id not in self.widgets:
                 return
             await ui.run_javascript(f"MarketWorkspace.remove({json.dumps(panel_id)})", timeout=10)
-            self.widgets.pop(panel_id)["item"].delete()
+            removed = self.widgets.pop(panel_id)
+            removed["item"].delete()
+            if removed["spec"]["type"] == "watchlist":
+                self.watch_container = None
+                self.watch_rows.clear()
             self.specs = [p for p in self.specs if p["id"] != panel_id]
             self.empty.set_visibility(not self.specs)
             await self.remember()
 
     async def add_panel(self, kind, security=None):
         if kind not in PANEL_TYPES:
+            return
+        if kind == "chart" and not self.workers():
+            ui.notify("Сначала добавьте инструмент")
             return
         security = security or self.focused().instrument.security_id
         existing = next((p for p in self.specs if p["type"] == kind and (kind != "chart" or p["security"] == security)), None)
@@ -216,6 +233,8 @@ class TerminalWorkspace:
         await self.refresh(force=True)
 
     async def focus_symbol(self, symbol):
+        if symbol not in self.workers():
+            return
         self.focus = symbol
         await self.add_panel("chart", symbol)
         await self.refresh(force=True)
@@ -230,15 +249,18 @@ class TerminalWorkspace:
         self.render_feed()
 
     async def remove_symbol(self, symbol):
-        if symbol == self.service.instrument.security_id:
-            return
-        await self.service.set_additional_instruments([w.instrument for s, w in self.workers().items()
-                                                       if s not in (symbol, self.service.instrument.security_id)])
+        await self.service.remove_instrument(symbol)
         self.specs = [p for p in self.specs if p["type"] != "chart" or p["security"] != symbol]
         if self.focus == symbol:
-            self.focus = self.service.instrument.security_id
+            self.focus = next(iter(self.workers()), "")
         layout = await ui.run_javascript("MarketWorkspace.save()", timeout=10)
         await self.rebuild(layout)
+
+    async def clear_symbols(self):
+        await self.service.clear_instruments()
+        self.specs = [p for p in self.specs if p["type"] != "chart"]
+        self.focus = ""
+        await self.rebuild()
 
     async def preset(self, name):
         if self.busy:
@@ -248,8 +270,10 @@ class TerminalWorkspace:
             if name in self.custom_presets:
                 saved = self.custom_presets[name]
                 if self.service.mode == "DEMO":
-                    await self.service.set_additional_instruments([s for s in saved.get("symbols", [])[:16] if s in INSTRUMENTS])
+                    await self.service.restore_demo_instruments([s for s in saved.get("symbols", [])[:16] if s in INSTRUMENTS])
                 self.specs = self.validate_specs(saved.get("panels", []))
+                if saved.get("workspace_version") != 4:
+                    self.specs.append({"id": "marketwatch", "type": "watchlist", "security": self.service.instrument.security_id})
                 await self.rebuild(saved.get("layout"))
                 return
             count = {"overview": 2, "four": 4, "ten": 10}.get(name, 2)
@@ -257,9 +281,10 @@ class TerminalWorkspace:
                 await self.service.set_additional_instruments(DEFAULT_SYMBOLS[:count])
             symbols = list(self.workers())[:count]
             self.specs = [{"id": "p" + uuid4().hex[:10], "type": "chart", "security": symbol} for symbol in symbols]
-            self.specs.append({"id": "p" + uuid4().hex[:10], "type": "feed", "security": symbols[0]})
+            self.specs.append({"id": "p" + uuid4().hex[:10], "type": "feed", "security": symbols[0] if symbols else ""})
             if name == "overview":
-                self.specs.append({"id": "p" + uuid4().hex[:10], "type": "activity", "security": symbols[0]})
+                self.specs.append({"id": "p" + uuid4().hex[:10], "type": "activity", "security": symbols[0] if symbols else ""})
+            self.specs.append({"id": "marketwatch", "type": "watchlist", "security": ""})
             await self.rebuild()
             if self.service.mode == "LIVE" and len(symbols) < count:
                 ui.notify("Для дополнительных графиков добавьте инструменты через «+ Инструмент»")
@@ -270,7 +295,7 @@ class TerminalWorkspace:
         name = name.strip()[:40]
         if not name:
             return
-        self.custom_presets[name] = {"panels": list(self.specs), "symbols": list(self.workers()),
+        self.custom_presets[name] = {"workspace_version": 4, "panels": list(self.specs), "symbols": list(self.workers()),
                                      "layout": await ui.run_javascript("MarketWorkspace.save()")}
         self.custom_presets = dict(list(self.custom_presets.items())[-10:])
         await ui.run_javascript(f"localStorage.setItem('marketpulse.presets.v2',JSON.stringify({json.dumps(self.custom_presets)}))", timeout=10)
@@ -324,13 +349,19 @@ class TerminalWorkspace:
                         continue
                     async def show(_, ev=event):
                         await self.open_event(ev)
-                    with ui.column().classes("event" + (" active" if event.id == self.selected_event else "")).on("click", show) as card:
+                    tint = self.event_overrides[event.kind]
+                    rgb = [int(tint[i:i+2], 16) for i in (1,3,5)]
+                    foreground = "#14202d" if sum(v*w for v,w in zip(rgb,(.2126,.7152,.0722)))>150 else "#ffffff"
+                    with ui.column().classes("event" + (" active" if event.id == self.selected_event else "")).style(
+                            f"--event-color:{tint};border-left:4px solid {tint};background-color:var(--panel);background-image:linear-gradient(90deg,{tint}18,transparent)").on("click", show) as card:
                         with ui.row().classes("event-top"):
+                            icon = {"volume":"bar_chart","frequency":"speed","momentum":"trending_up","imbalance":"balance","liquidity":"waves"}[event.kind]
+                            ui.icon(icon, size="18px").style(f"color:{tint}")
                             ui.label(event.security_id.split("@")[0]).classes("event-symbol")
                             ui.label(self.clock(event.ts_ms)).classes("event-time")
                             ui.space()
-                            ui.label(fmt(event.score)).classes("event-score").style(f"color:{event_colors(self.theme)[event.kind]}")
-                        ui.label(TITLES[event.kind]).classes("event-title")
+                            ui.label(fmt(event.score)).classes("event-score").style(f"background:{tint};color:{foreground}")
+                        ui.label(TITLES[event.kind]).classes("event-title event-kind").style(f"color:{tint}")
                         ui.label(event.explanation).classes("event-copy")
                     cards[event.id] = card
                     if container.default_slot.children[index] is not card:
@@ -338,6 +369,8 @@ class TerminalWorkspace:
         self.feed_signature = tuple(e.id for e in rows)
 
     def rebuild_watchlist(self):
+        if self.watch_container is None:
+            return
         self.watch_container.clear()
         self.watch_rows.clear()
         with self.watch_container:
@@ -351,7 +384,7 @@ class TerminalWorkspace:
                         price = ui.label("—")
                         info = ui.label().classes("watch-info")
                     ui.button(icon="close").props("flat dense round size=xs").classes("watch-remove").on(
-                        "click", lambda _, s=symbol: self.remove_symbol(s), js_handler="e => {e.stopPropagation(); emit(e);}").set_enabled(symbol != self.service.instrument.security_id)
+                        "click", lambda _, s=symbol: self.remove_symbol(s), js_handler="e => {e.stopPropagation(); emit(e);}")
                     self.watch_rows[symbol] = (row, price, info)
         self.watch_count.set_text(f"{len(self.watch_rows)} / 16")
         options = {"all": "Все инструменты", **{s: s.split("@")[0] for s in self.workers()}}
@@ -368,9 +401,33 @@ class TerminalWorkspace:
         if list(self.watch_rows) != list(workers):
             self.rebuild_watchlist()
         if self.focus not in workers:
-            self.focus = self.service.instrument.security_id
+            self.focus = next(iter(workers), "")
+        if not workers:
+            self.render_feed()
+            for widget in self.widgets.values():
+                if widget.get("version") == "empty":
+                    continue
+                widget["version"] = "empty"
+                if "chart" in widget:
+                    widget["price"].set_text("—")
+                    widget["activity"].set_text("")
+                    widget["status"].set_text("Нет подписки")
+                    widget["chart"].run_chart_method("setOption", {"series": chart_options([], [])["series"]})
+                if "content" in widget:
+                    widget["content"].clear()
+                    with widget["content"]:
+                        ui.label("Добавьте инструмент").classes("empty")
+            if self.watch_container is not None:
+                self.watch_count.set_text("0 / 16")
+                self.watch_status.set_text("Нет подписок")
+                self.focus_title.set_text("Нет инструментов")
+                for label in (self.focus_name, self.focus_price, self.focus_metrics):
+                    label.set_text("")
+            return
         snapshots = {s: w.snapshot() for s, w in workers.items()}
         for symbol, worker in workers.items():
+            if symbol not in self.watch_rows:
+                continue
             row, price, info = self.watch_rows[symbol]
             snapshot = snapshots[symbol]
             row.classes(add="selected" if symbol == self.focus else "", remove="selected" if symbol != self.focus else "")
@@ -386,11 +443,12 @@ class TerminalWorkspace:
                 info.style("color:#77899f")
         active = snapshots[self.focus]
         focused = workers[self.focus]
-        self.focus_title.set_text(self.focus.split("@")[0])
-        self.focus_name.set_text(focused.instrument.name)
-        self.focus_price.set_text(fmt(active["price"], focused.instrument.decimals))
-        self.focus_metrics.set_text(f"{fmt(active['volume'])} лот. / {focused.config.windows[0]} с · {active['events']} событий")
-        self.watch_status.set_text(f"{sum(s['events'] for s in snapshots.values())} событий · {len(workers)} инструментов")
+        if self.watch_container is not None:
+            self.focus_title.set_text(self.focus.split("@")[0])
+            self.focus_name.set_text(focused.instrument.name)
+            self.focus_price.set_text(fmt(active["price"], focused.instrument.decimals))
+            self.focus_metrics.set_text(f"{fmt(active['volume'])} лот. / {focused.config.windows[0]} с · {active['events']} событий")
+            self.watch_status.set_text(f"{sum(s['events'] for s in snapshots.values())} событий · {len(workers)} инструментов")
         for widget in list(self.widgets.values()):
             kind, spec = widget["spec"]["type"], widget["spec"]
             worker = workers.get(spec["security"], focused) if kind == "chart" else focused
@@ -405,7 +463,7 @@ class TerminalWorkspace:
                 widget["activity"].set_text(f"{fmt(snapshot['volume'])} лот. · {fmt(snapshot['frequency'], 1)} сделок/с")
                 widget["status"].set_text({"streaming": "LIVE", "reconnecting": "Переподключение", "stale": "Нет данных",
                     "error": "Ошибка", "connecting": "Подключение", "waiting": "Ожидание"}.get(worker.state, worker.mode))
-                options = chart_options(worker.engine.chart_bars(), list(reversed(self.events(worker.instrument.security_id))), self.theme)
+                options = chart_options(worker.engine.chart_bars(), list(reversed(self.events(worker.instrument.security_id))), self.theme, self.palette, self.event_overrides)
                 if widget["engine"] is not worker.engine:
                     widget["engine"] = worker.engine
                     widget["chart"].run_chart_method("dispatchAction", {"type": "dataZoom", "start": 0, "end": 100})
@@ -418,7 +476,7 @@ class TerminalWorkspace:
                     for detector in ("volume", "frequency", "momentum"):
                         readiness = states[detector]
                         with ui.row().classes("detector"):
-                            ui.label(TITLES[detector]).style(f"color:{event_colors(self.theme)[detector]}")
+                            ui.label(TITLES[detector]).style(f"color:{self.event_overrides[detector]}")
                             text = ("Активен" if readiness["ready"] else "Нет разброса в базе" if readiness["state"] == "flat"
                                     else f"Прогрев {readiness['observations']}/{readiness['required']}")
                             ui.label(text).classes("muted text-xs")

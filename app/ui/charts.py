@@ -11,7 +11,7 @@ def event_colors(theme):
     return LIGHT_COLORS if theme == "light" else COLORS
 
 
-def chart_options(bars, events, theme="dark"):
+def chart_options(bars, events, theme="dark", colors=None, event_overrides=None):
     # Fixed budget: last close per bucket and summed volume; markers keep their exact timestamps.
     bars = list(bars)
     step = max(1, (len(bars) + 1399) // 1400)
@@ -79,11 +79,29 @@ def chart_options(bars, events, theme="dark"):
                 return [convert(v) for v in value]
             return replacements.get(value, value) if isinstance(value, str) else value
         options = convert(options)
+    if colors:
+        options["textStyle"]["color"] = colors["muted"]
+        options["tooltip"].update(backgroundColor=colors["panel"], borderColor=colors["edge"])
+        options["tooltip"]["textStyle"]["color"] = colors["text"]
+        for axis in options["xAxis"]:
+            axis["axisLine"]["lineStyle"]["color"] = colors["edge"]
+            axis["axisLabel"]["color"] = colors["muted"]
+        for axis in options["yAxis"]:
+            axis["axisLabel"]["color"] = colors["muted"]
+            axis["splitLine"]["lineStyle"] = {"color": colors["edge"], "type": "dashed"}
+        options["series"][0]["lineStyle"]["color"] = colors["accent"]
+        options["series"][0]["itemStyle"]["color"] = colors["accent"]
+        options["series"][0]["areaStyle"]["color"]["colorStops"] = [
+            {"offset": 0, "color": colors["accent"] + "24"}, {"offset": 1, "color": colors["accent"] + "00"}]
+        options["series"][1]["itemStyle"]["color"] = colors["selected"]
+    if event_overrides:
+        for series in options["series"][2:]:
+            series["itemStyle"]["color"] = event_overrides[series["id"]]
     return options
 
 
-def style_options(theme):
-    options = chart_options([], [], theme)
+def style_options(theme, colors=None):
+    options = chart_options([], [], theme, colors)
     options.pop("series")
     options.pop("dataZoom")  # Keep the user's zoom when changing theme.
     def clean(value):

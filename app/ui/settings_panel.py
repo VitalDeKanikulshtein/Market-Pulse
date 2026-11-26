@@ -1,6 +1,9 @@
 """Settings with a category sidebar and explicit archive-deletion confirmation."""
 from nicegui import ui
 
+from app.models import TITLES
+from app.ui.palettes import PRESETS, color, events, palette
+
 
 class SettingsPanel:
     def __init__(self, service, apply_analytics, appearance, change_appearance, clear_archive, reset_history):
@@ -15,19 +18,40 @@ class SettingsPanel:
                 ui.button(icon="close", on_click=self.dialog.close).props('flat dense round aria-label="Закрыть настройки"')
             with ui.row().classes("settings-body"):
                 with ui.column().classes("settings-nav"):
-                    for key, label, icon in [("appearance", "Оформление", "palette"), ("analytics", "Аналитика", "tune"),
+                    for key, label, icon in [("appearance", "Оформление", "palette"), ("events", "События", "bolt"), ("analytics", "Аналитика", "tune"),
                                               ("history", "История", "history")]:
                         self.nav[key] = ui.button(label, icon=icon, on_click=lambda _, k=key: self.select(k)).props("flat no-caps").classes("settings-nav-button")
                 with ui.column().classes("settings-main"):
                     with ui.column().classes("settings-page") as self.pages["appearance"]:
                         ui.label("Тема приложения").classes("settings-section-title")
                         with ui.row().classes("theme-choices"):
-                            for key, title, icon in [("dark", "Тёмная", "dark_mode"), ("light", "Светлая", "light_mode")]:
-                                self.theme_buttons[key] = ui.button(title, icon=icon, color=None, on_click=lambda _, t=key: self.set_theme(t)).props("no-caps unelevated").classes(f"theme-choice theme-{key}")
+                            for key in (*PRESETS, "custom"):
+                                values = palette(key, appearance.custom, appearance.custom_mode)
+                                title = PRESETS[key][0] if key in PRESETS else "Своя"
+                                button = ui.button(title, color=None, on_click=lambda _, t=key: self.set_theme(t)).props("no-caps unelevated").classes("theme-choice")
+                                button.style(f"background:linear-gradient(135deg,{values['background']} 50%,{values['panel']} 50%)!important;color:{values['text']}!important")
+                                self.theme_buttons[key] = button
+                        with ui.expansion("Пользовательская палитра", icon="colorize").classes("w-full custom-colors"):
+                            self.custom_mode = ui.select({"dark": "Тёмная основа", "light": "Светлая основа"}, value=appearance.custom_mode, label="Основа").props("outlined dense").classes("w-full")
+                            self.custom_fields = {}
+                            with ui.row().classes("color-fields"):
+                                for key, title in [("background", "Фон"), ("panel", "Панели"), ("text", "Текст"), ("accent", "Акцент")]:
+                                    self.custom_fields[key] = ui.color_input(title, value=appearance.custom[key], preview=True).props("outlined dense").classes("palette-input")
+                            ui.button("Применить свою палитру", on_click=self.apply_custom).classes("button-main")
                         ui.label("Плотность интерфейса").classes("settings-section-title")
                         self.density = ui.toggle({"normal": "Обычная", "compact": "Компактная"}, value="normal",
-                                                 on_change=lambda e: change_appearance(appearance.theme, e.value)).props("no-caps unelevated")
+                                                 on_change=lambda e: change_appearance(appearance.preset, e.value)).props("no-caps unelevated")
                         ui.label("Оформление сохраняется в этом браузере.").classes("muted text-sm")
+                    with ui.column().classes("settings-page") as self.pages["events"]:
+                        ui.label("Цвета событий").classes("settings-section-title")
+                        ui.label("Цвет применяется к карточке, значку, баллу и маркеру на графике.").classes("muted text-sm")
+                        self.event_fields = {}
+                        with ui.column().classes("w-full gap-4"):
+                            for kind, title in TITLES.items():
+                                self.event_fields[kind] = ui.color_input(title, value=events(appearance.theme, appearance.event_overrides)[kind], preview=True).props("outlined dense").classes("w-full")
+                        with ui.row().classes("w-full justify-end"):
+                            ui.button("По умолчанию", on_click=self.reset_events).props("flat").classes("button-ghost")
+                            ui.button("Сохранить цвета", on_click=self.apply_events).classes("button-main")
                     with ui.column().classes("settings-page") as self.pages["analytics"]:
                         ui.label("Параметры детекторов").classes("settings-section-title")
                         self.window_select = ui.select({10: "10 секунд", 30: "30 секунд", 60: "60 секунд"},
@@ -63,11 +87,40 @@ class SettingsPanel:
 
     def sync(self):
         for theme, button in self.theme_buttons.items():
-            button.classes(add="selected" if self.appearance.theme == theme else "", remove="selected" if self.appearance.theme != theme else "")
+            button.classes(add="selected" if self.appearance.preset == theme else "", remove="selected" if self.appearance.preset != theme else "")
         self.density.set_value(self.appearance.density)
+        self.custom_mode.set_value(self.appearance.custom_mode)
+        for key, field in self.custom_fields.items():
+            field.set_value(self.appearance.custom[key])
+        for key, field in self.event_fields.items():
+            field.set_value(events(self.appearance.theme, self.appearance.event_overrides)[key])
 
     async def set_theme(self, theme):
         await self.change_appearance(theme, self.appearance.density)
+        self.sync()
+
+    async def apply_custom(self):
+        values = {key: field.value for key, field in self.custom_fields.items()}
+        if any(color(v, None) is None for v in values.values()):
+            ui.notify("Используйте цвета в формате #RRGGBB", type="warning")
+            return
+        self.appearance.custom = values
+        self.appearance.custom_mode = self.custom_mode.value
+        await self.change_appearance("custom", self.appearance.density)
+        self.sync()
+
+    async def apply_events(self):
+        values = {key: field.value for key, field in self.event_fields.items()}
+        if any(color(v, None) is None for v in values.values()):
+            ui.notify("Используйте цвета в формате #RRGGBB", type="warning")
+            return
+        self.appearance.event_overrides = values
+        await self.change_appearance(self.appearance.preset, self.appearance.density)
+        self.sync()
+
+    async def reset_events(self):
+        self.appearance.event_overrides = {}
+        await self.change_appearance(self.appearance.preset, self.appearance.density)
         self.sync()
 
     def confirm(self, title, text, action):

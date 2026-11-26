@@ -285,7 +285,7 @@ def register_pages(service):
             demo_select = ui.select({s: f"{s.split('@')[0]} · {i.name}" for s, i in INSTRUMENTS.items()},
                                     value=[], multiple=True, label="Добавить в обзор").props(
                                         "outlined use-chips options-dense").classes("w-full")
-            ui.label("До 16 инструментов. Основной инструмент остаётся в обзоре.").classes("dialog-body")
+            ui.label("До 16 инструментов. Любой инструмент можно убрать из обзора.").classes("dialog-body")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Отмена", on_click=demo_dialog.close).props("flat").classes("button-ghost")
                 demo_apply = ui.button("Применить", on_click=apply_demo_symbols).classes("button-main")
@@ -410,12 +410,12 @@ def register_pages(service):
             live_button.props(f"aria-pressed={'true' if service.mode == 'LIVE' else 'false'}")
             connection.set_visibility(service.mode == "LIVE")
             connection.set_text({"connecting": "Подключение", "waiting": "Ожидание данных", "streaming": "Подключено",
-                "reconnecting": "Переподключение", "stale": "Нет данных", "error": "Ошибка"}.get(service.state, ""))
+                "reconnecting": "Переподключение", "stale": "Нет данных", "error": "Ошибка", "idle": "Нет подписок"}.get(service.snapshot()["state"], ""))
             play_button.set_text("Пауза" if service.playing else "Продолжить")
             if service.mode == "DEMO" and service.state == "paused" and not service.engine.events:
                 play_button.set_text("Запустить демо")
             play_button.props("icon=pause" if service.playing else "icon=play_arrow")
-            play_button.set_enabled(service.mode != "LIVE" and service.state != "finished")
+            play_button.set_enabled(service.mode != "LIVE" and service.state != "finished" and bool(service.tracked_services()))
             progress.set_enabled(service.mode != "LIVE" and bool(service.timestamps))
             speed_select.set_enabled(service.mode != "LIVE")
             chapters.set_visibility(service.mode == "DEMO" and bool(service.timestamps))

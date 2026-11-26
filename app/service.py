@@ -57,11 +57,47 @@ class PulseService:
         self.market = MarketClient(settings.api_url, self.auth, self._http)
         self._lock = asyncio.Lock()
         self._reconnected = False
+        self._primary_visible = True
         self.additional_services: dict[str, PulseService] = {}
         self._workspace_lock = asyncio.Lock()
 
     def tracked_services(self) -> dict[str, "PulseService"]:
-        return {self.instrument.security_id: self, **self.additional_services}
+        primary = {self.instrument.security_id: self} if self._primary_visible else {}
+        return {**primary, **self.additional_services}
+
+    async def remove_instrument(self, security_id: str):
+        async with self._workspace_lock:
+            if self._primary_visible and security_id == self.instrument.security_id:
+                self._primary_visible = False
+                if self.mode == "LIVE":
+                    await self._stop()
+                self.engine = AnalyticsEngine(security_id, self.config)
+                self.book.reset()
+            elif security_id in self.additional_services:
+                await self.additional_services.pop(security_id).shutdown()
+            if not self.tracked_services():
+                await self._stop()
+                self.dataset, self.timestamps, self.book_records = [], [], []
+                self.session_id = ""
+                self.current_ms = self.position = 0
+                self.state, self.message = "idle", "Нет подписок"
+            self.version += 1
+
+    async def clear_instruments(self):
+        """Stop subscriptions; archive and authentication are intentionally retained."""
+        await self.clear_additional()
+        await self.remove_instrument(self.instrument.security_id)
+
+    async def restore_demo_instruments(self, symbols: list[str]):
+        """Restore the exact watchlist, including an explicitly saved empty list."""
+        if self.mode != "DEMO":
+            return
+        if not symbols:
+            await self.clear_instruments()
+            return
+        await self.set_additional_instruments(symbols)
+        for symbol in set(self.tracked_services()) - set(symbols):
+            await self.remove_instrument(symbol)
 
     async def clear_additional(self):
         async with self._workspace_lock:
@@ -74,6 +110,17 @@ class PulseService:
         LIVE accepts metadata obtained from Security API, never the DEMO catalogue.
         Removing a symbol cancels and awaits its subscriptions before releasing it.
         """
+        if instruments and not self.tracked_services() and self.mode != "REPLAY":
+            if len({i.security_id if isinstance(i, Instrument) else i for i in instruments}) > 16:
+                raise ValueError("Максимум 16 инструментов в рабочем пространстве")
+            first = instruments[0]
+            if self.mode == "LIVE":
+                if not isinstance(first, Instrument):
+                    raise ValueError("Для LIVE выберите инструмент из справочника Cassandra")
+                await self.live(first)
+            else:
+                await self.demo(first.security_id if isinstance(first, Instrument) else first)
+            return await self.set_additional_instruments(instruments[1:])
         async with self._workspace_lock:
             if self.mode == "REPLAY" and instruments:
                 raise ValueError("В записи доступен один инструмент. Переключитесь в DEMO или LIVE.")
@@ -82,9 +129,9 @@ class PulseService:
                 if self.mode == "LIVE" and not isinstance(value, Instrument):
                     raise ValueError("Для LIVE выберите инструмент из справочника Cassandra")
                 instrument = value if isinstance(value, Instrument) else INSTRUMENTS[value]
-                if instrument.security_id != self.instrument.security_id:
+                if not self._primary_visible or instrument.security_id != self.instrument.security_id:
                     requested[instrument.security_id] = instrument
-            if len(requested) > 15:
+            if len(requested) > (15 if self._primary_visible else 16):
                 raise ValueError("Максимум 16 инструментов в рабочем пространстве")
             for security_id in set(self.additional_services) - requested.keys():
                 await self.additional_services.pop(security_id).shutdown()
@@ -111,6 +158,7 @@ class PulseService:
             self.version += 1
 
     def set_speed(self, value: float):
+        self.speed = max(1, min(60, float(value)))
         for worker in self.tracked_services().values():
             worker.speed = max(1, min(60, float(value)))
         self.version += 1
@@ -160,6 +208,7 @@ class PulseService:
         async with self._lock:
             await asyncio.to_thread(self.db.clear_history)
             self.instrument = INSTRUMENTS["SBER@TQBR"]
+            self._primary_visible = True
             self.engine = AnalyticsEngine(self.instrument.security_id, self.config)
             self.book = OrderBook(self.instrument.security_id)
             self.book_detector = ImbalanceDetector(self.instrument.security_id, self.config.sensitivity)
@@ -178,6 +227,7 @@ class PulseService:
         async with self._lock:
             await self._stop()
             self.instrument = INSTRUMENTS[security_id]
+            self._primary_visible = True
             self.dataset = await asyncio.to_thread(generate_demo, security_id)
             sessions = await asyncio.to_thread(self.db.sessions)
             existing = next((s for s in sessions if s["source"] == "DEMO" and s["security_id"] == security_id
@@ -209,6 +259,7 @@ class PulseService:
             await self.clear_additional()
             await self._stop()
             self.dataset = await asyncio.to_thread(self.db.read, session_id)
+            self._primary_visible = True
             self.book_records = await asyncio.to_thread(self.db.read_books, session_id)
             self.session_id = session_id
             metadata = json.loads(session["config"]).get("instrument")
@@ -239,7 +290,7 @@ class PulseService:
 
         def build():
             engine = AnalyticsEngine(instrument.security_id, config)
-            for trade in self.dataset[:position]:
+            for trade in self.dataset[:position] if self._primary_visible else []:
                 engine.ingest(trade)
             engine.advance(target)
             book = OrderBook(instrument.security_id)
@@ -301,10 +352,11 @@ class PulseService:
             async with self._lock:
                 self.current_ms = min(self.timestamps[-1] + 1, self.current_ms + int(elapsed * self.speed * 1000))
                 target = bisect.bisect_right(self.timestamps, self.current_ms)
-                for trade in self.dataset[self.position:target]:
+                for trade in self.dataset[self.position:target] if self._primary_visible else []:
                     self.engine.ingest(trade)
                 self.position = target
-                self.engine.advance(self.current_ms)
+                if self._primary_visible:
+                    self.engine.advance(self.current_ms)
                 while self.book_position < len(self.book_records):
                     record = self.book_records[self.book_position]
                     if record["ts_ms"] > self.current_ms:
@@ -328,6 +380,7 @@ class PulseService:
         async with self._lock:
             await self._stop()
             self.instrument = instrument
+            self._primary_visible = True
             self.engine = AnalyticsEngine(instrument.security_id, self.config)
             self.book = OrderBook(instrument.security_id)
             self.book_detector = ImbalanceDetector(instrument.security_id, self.config.sensitivity)
@@ -433,6 +486,8 @@ class PulseService:
         return True
 
     def snapshot(self) -> dict:
+        if not self._primary_visible and self.additional_services:
+            return next(iter(self.additional_services.values())).snapshot()
         bars = list(self.engine.bars)
         current = self.engine.current
         recent = bars[-self.config.windows[0]:]
@@ -442,7 +497,7 @@ class PulseService:
             if current and current.second >= cutoff:
                 recent.append(current)
         return {"mode": self.mode, "synthetic": self.synthetic, "state": self.state, "message": self.message,
-                "instrument": self.instrument.security_id, "price": current.close if current else None,
+                "instrument": self.instrument.security_id if self._primary_visible else "", "price": current.close if current else None,
                 "change_pct": self.change_pct, "volume": sum(b.volume for b in recent),
                 "frequency": sum(b.count for b in recent) / self.config.windows[0],
                 "events": len(self.engine.events), "readiness": self.engine.readiness(),
